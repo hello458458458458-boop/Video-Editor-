@@ -1,0 +1,6 @@
+{
+  "name": "EDITLY – Professional Video Editor",
+  "description": "Browser-based multitrack video editing studio with local IndexedDB project storage, real-time Canvas preview, Web Audio mixing, resizable panels, and FFmpeg.wasm export.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
