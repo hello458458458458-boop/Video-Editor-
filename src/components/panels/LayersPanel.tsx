@@ -22,6 +22,7 @@ import {
 import type { TimelineClip, Track } from "../../types/editor";
 import { computeVisualStackOrder, isClipEffectivelyLocked } from "../../engine/timelineLogic";
 import { EmojiGlyph } from "../EmojiGlyph";
+import { StickerThumb } from "../StickerThumb";
 
 interface LayersPanelProps {
   clips: TimelineClip[];
@@ -219,7 +220,13 @@ export const LayersPanel: React.FC<LayersPanelProps> = ({
                 <div className="flex items-center gap-1.5">
                   <GripVertical className="w-3 h-3 text-[#5A6273] group-hover:text-[#9AA3B5] cursor-grab shrink-0" />
                   <div className="w-5 h-5 rounded bg-[#0E0F12] border border-[#252A36] flex items-center justify-center shrink-0">
-                    {clip.type === "sticker" && clip.sticker?.emoji ? (
+                    {clip.type === "sticker" && clip.sticker?.assetId ? (
+                      <StickerThumb
+                        assetId={clip.sticker.assetId}
+                        alt={clip.name}
+                        className="w-3.5 h-3.5 object-contain"
+                      />
+                    ) : clip.type === "sticker" && clip.sticker?.emoji ? (
                       <EmojiGlyph
                         char={clip.sticker.emoji}
                         className="text-xs leading-none"

@@ -58,7 +58,7 @@ export const TextPanel: React.FC<TextPanelProps> = ({
                 {preset.preview}
               </span>
               <span className="text-[10px] text-[#7D8597] mt-1">{preset.label}</span>
-              <Plus className="w-3 h-3 text-[#60A5FA] absolute top-1.5 right-1.5 opacity-0 group-hover:opacity-100 transition-opacity" />
+              <Plus className="w-3 h-3 text-[#60A5FA] absolute top-1.5 right-1.5 opacity-80 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 transition-opacity" />
             </button>
           ))}
         </div>

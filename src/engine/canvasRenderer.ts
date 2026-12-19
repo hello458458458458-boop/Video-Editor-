@@ -3,7 +3,6 @@ import type {
   StickerStyle,
   TimelineClip,
   Track,
-  VideoEffectItem,
 } from "../types/editor";
 import {
   buildCanvasFilterString,
@@ -20,10 +19,29 @@ import {
   getOrLoadFlagImageForEmoji,
   hasFlagSvgAsset,
 } from "./flagAssets";
+import {
+  getOrLoadStickerImage,
+  getStickerAssetBoxSize,
+} from "./stickerAssets";
+import { applyEffectPipeline } from "./effectsEngine";
+import {
+  resolveEffectBaseParams,
+  resolveEffectiveEffectParams,
+} from "./effectsLibrary";
+import {
+  applyColorGradingToBuffer,
+  doesFilterNeedBuffer,
+} from "./filterEngine";
 
 export interface RenderMediaSources {
   videos: Map<string, HTMLVideoElement>;
   images: Map<string, HTMLImageElement>;
+}
+
+export interface RenderFrameOptions {
+  isPreview?: boolean;
+  bypassEffects?: boolean;
+  bypassFilters?: boolean;
 }
 
 export interface ElementLayoutRect {
@@ -44,10 +62,7 @@ export interface ElementLayoutRect {
 // Reusable offscreen canvas pool (prevents GC churn & crashes under heavy FX)
 // ---------------------------------------------------------------------------
 let scratchA: HTMLCanvasElement | null = null;
-let scratchB: HTMLCanvasElement | null = null;
 let maskCanvas: HTMLCanvasElement | null = null;
-let pixelCanvas: HTMLCanvasElement | null = null;
-let grainPatternCanvas: HTMLCanvasElement | null = null;
 
 function getOffscreen(
   ref: HTMLCanvasElement | null,
@@ -57,33 +72,6 @@ function getOffscreen(
   const c = ref || document.createElement("canvas");
   if (c.width !== w) c.width = Math.max(1, w);
   if (c.height !== h) c.height = Math.max(1, h);
-  return c;
-}
-
-function getGrainCanvas(): HTMLCanvasElement {
-  if (grainPatternCanvas) return grainPatternCanvas;
-  const c = document.createElement("canvas");
-  c.width = 256;
-  c.height = 256;
-  const g = c.getContext("2d");
-  if (g) {
-    const img = g.createImageData(256, 256);
-    const d = img.data;
-    let seed = 1337;
-    const rand = () => {
-      seed = (seed * 16807) % 2147483647;
-      return (seed - 1) / 2147483646;
-    };
-    for (let i = 0; i < d.length; i += 4) {
-      const v = Math.floor(rand() * 255);
-      d[i] = v;
-      d[i + 1] = v;
-      d[i + 2] = v;
-      d[i + 3] = 255;
-    }
-    g.putImageData(img, 0, 0);
-  }
-  grainPatternCanvas = c;
   return c;
 }
 
@@ -103,9 +91,13 @@ function hexToRgb(hex: string): [number, number, number] {
 function getStickerBaseBox(
   kind: StickerStyle["kind"],
   baseSize: number,
-  emoji?: string
+  emoji?: string,
+  assetId?: string
 ): { w: number; h: number } {
   const s = baseSize;
+  if (assetId) {
+    return getStickerAssetBoxSize(assetId, s);
+  }
   if (emoji) {
     const flagCode = getFlagCodeFromEmoji(emoji);
     if (flagCode && hasFlagSvgAsset(flagCode)) {
@@ -167,6 +159,15 @@ export function drawStickerOnCanvas(
 ) {
   ctx.save();
   const s = baseSize;
+  if (sticker.assetId) {
+    const img = getOrLoadStickerImage(sticker.assetId);
+    const box = getStickerAssetBoxSize(sticker.assetId, s);
+    if (img) {
+      ctx.drawImage(img, -box.w / 2, -box.h / 2, box.w, box.h);
+    }
+    ctx.restore();
+    return;
+  }
   if (sticker.emoji) {
     const flagCode = getFlagCodeFromEmoji(sticker.emoji);
     if (flagCode && hasFlagSvgAsset(flagCode)) {
@@ -761,377 +762,7 @@ function applyMaskToBuffer(
   bctx.restore();
 }
 
-// ---------------------------------------------------------------------------
-// Color grading overlays (Temperature, Tint, RGB balance, Fade, Vignette)
-// ---------------------------------------------------------------------------
-function applyColorGradeOverlays(
-  ctx: CanvasRenderingContext2D,
-  clip: TimelineClip,
-  w: number,
-  h: number
-) {
-  const f = clip.filters;
-  const intensity = f.filterIntensity ?? 1;
-  const temp = (f.temperature ?? 0) * intensity;
-  const tint = (f.tint ?? 0) * intensity;
-  const fade = Math.max(0, Math.min(1, (f.fade ?? 0) * intensity));
-  const vignette = Math.max(0, Math.min(1, (f.vignette ?? 0) * intensity));
-  const rgbR = f.rgbR ?? 1;
-  const rgbG = f.rgbG ?? 1;
-  const rgbB = f.rgbB ?? 1;
-
-  if (Math.abs(temp) > 0.01) {
-    ctx.save();
-    ctx.globalCompositeOperation = temp > 0 ? "soft-light" : "multiply";
-    ctx.fillStyle =
-      temp > 0
-        ? `rgba(255, 168, 76, ${Math.min(0.65, Math.abs(temp) * 0.65)})`
-        : `rgba(80, 165, 255, ${Math.min(0.6, Math.abs(temp) * 0.5)})`;
-    ctx.fillRect(0, 0, w, h);
-    ctx.restore();
-  }
-
-  if (Math.abs(tint) > 0.01) {
-    ctx.save();
-    ctx.globalCompositeOperation = "soft-light";
-    ctx.fillStyle =
-      tint > 0
-        ? `rgba(255, 92, 210, ${Math.min(0.55, Math.abs(tint) * 0.55)})`
-        : `rgba(80, 230, 140, ${Math.min(0.55, Math.abs(tint) * 0.55)})`;
-    ctx.fillRect(0, 0, w, h);
-    ctx.restore();
-  }
-
-  if (Math.abs(rgbR - 1) > 0.02 || Math.abs(rgbG - 1) > 0.02 || Math.abs(rgbB - 1) > 0.02) {
-    ctx.save();
-    ctx.globalCompositeOperation = "multiply";
-    const rr = Math.round(Math.max(0, Math.min(255, rgbR * 255)));
-    const gg = Math.round(Math.max(0, Math.min(255, rgbG * 255)));
-    const bb = Math.round(Math.max(0, Math.min(255, rgbB * 255)));
-    ctx.fillStyle = `rgb(${rr},${gg},${bb})`;
-    ctx.fillRect(0, 0, w, h);
-    ctx.restore();
-  }
-
-  if (fade > 0.01) {
-    ctx.save();
-    ctx.globalCompositeOperation = "screen";
-    ctx.fillStyle = `rgba(38, 36, 44, ${(fade * 0.55).toFixed(3)})`;
-    ctx.fillRect(0, 0, w, h);
-    ctx.restore();
-  }
-
-  if (vignette > 0.01) {
-    ctx.save();
-    const grad = ctx.createRadialGradient(
-      w / 2,
-      h / 2,
-      Math.min(w, h) * 0.25,
-      w / 2,
-      h / 2,
-      Math.hypot(w, h) * 0.58
-    );
-    grad.addColorStop(0, "rgba(0,0,0,0)");
-    grad.addColorStop(1, `rgba(0,0,0,${(vignette * 0.85).toFixed(3)})`);
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, w, h);
-    ctx.restore();
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Real Stacked Video Effects Renderer (all 18 effects, identical in export!)
-// ---------------------------------------------------------------------------
-function applySingleEffect(
-  buffer: HTMLCanvasElement,
-  presetId: VideoEffectItem["presetId"],
-  intensity: number,
-  localTime: number
-) {
-  const w = buffer.width;
-  const h = buffer.height;
-  const ctx = buffer.getContext("2d");
-  if (!ctx || intensity <= 0.005) return;
-
-  switch (presetId) {
-    case "pixelate": {
-      const block = Math.max(2, Math.round(2 + intensity * 26));
-      const pw = Math.max(2, Math.floor(w / block));
-      const ph = Math.max(2, Math.floor(h / block));
-      pixelCanvas = getOffscreen(pixelCanvas, pw, ph);
-      const pctx = pixelCanvas.getContext("2d");
-      if (!pctx) return;
-      pctx.clearRect(0, 0, pw, ph);
-      pctx.drawImage(buffer, 0, 0, pw, ph);
-      ctx.save();
-      ctx.clearRect(0, 0, w, h);
-      ctx.imageSmoothingEnabled = false;
-      ctx.drawImage(pixelCanvas, 0, 0, w, h);
-      ctx.restore();
-      break;
-    }
-
-    case "gaussian-blur": {
-      scratchB = getOffscreen(scratchB, w, h);
-      const sctx = scratchB.getContext("2d");
-      if (!sctx) return;
-      sctx.clearRect(0, 0, w, h);
-      sctx.filter = `blur(${(intensity * 18).toFixed(1)}px)`;
-      sctx.drawImage(buffer, 0, 0);
-      sctx.filter = "none";
-      ctx.clearRect(0, 0, w, h);
-      ctx.drawImage(scratchB, 0, 0);
-      break;
-    }
-
-    case "motion-blur": {
-      scratchB = getOffscreen(scratchB, w, h);
-      const sctx = scratchB.getContext("2d");
-      if (!sctx) return;
-      sctx.clearRect(0, 0, w, h);
-      sctx.drawImage(buffer, 0, 0);
-      const spread = intensity * Math.max(10, w * 0.032);
-      ctx.save();
-      ctx.globalAlpha = 0.25;
-      for (const frac of [-1, -0.5, 0.5, 1]) {
-        ctx.drawImage(scratchB, frac * spread, 0);
-      }
-      ctx.restore();
-      break;
-    }
-
-    case "rgb-split":
-    case "chromatic-aberration": {
-      scratchB = getOffscreen(scratchB, w, h);
-      const sctx = scratchB.getContext("2d");
-      if (!sctx) return;
-      const offset =
-        presetId === "rgb-split"
-          ? intensity * Math.max(4, w * 0.018)
-          : intensity * Math.max(2, w * 0.008);
-      sctx.clearRect(0, 0, w, h);
-      sctx.drawImage(buffer, 0, 0);
-      ctx.save();
-      ctx.globalCompositeOperation = "screen";
-      ctx.globalAlpha = 0.38 * Math.min(1, intensity * 1.2);
-      ctx.filter = "sepia(1) hue-rotate(-50deg) saturate(4)";
-      ctx.drawImage(scratchB, offset, 0);
-      ctx.filter = "sepia(1) hue-rotate(165deg) saturate(4)";
-      ctx.drawImage(scratchB, -offset, 0);
-      ctx.restore();
-      break;
-    }
-
-    case "glitch": {
-      scratchB = getOffscreen(scratchB, w, h);
-      const sctx = scratchB.getContext("2d");
-      if (!sctx) return;
-      sctx.clearRect(0, 0, w, h);
-      sctx.drawImage(buffer, 0, 0);
-      const sliceCount = 8;
-      const tick = Math.floor(localTime * 18);
-      for (let i = 0; i < sliceCount; i++) {
-        const seed = Math.sin(tick * 12.9898 + i * 78.233) * 43758.5453;
-        const r = seed - Math.floor(seed);
-        if (r > 0.35) {
-          const sy = Math.floor((i / sliceCount) * h);
-          const sh = Math.ceil(h / sliceCount);
-          const shift = (r - 0.67) * w * 0.14 * intensity;
-          ctx.drawImage(scratchB, 0, sy, w, sh, shift, sy, w, sh);
-        }
-      }
-      ctx.save();
-      ctx.globalCompositeOperation = "screen";
-      ctx.fillStyle = `rgba(255, 45, 95, ${(0.08 * intensity).toFixed(3)})`;
-      ctx.fillRect(0, ((tick * 37) % h), w, Math.max(4, h * 0.03));
-      ctx.restore();
-      break;
-    }
-
-    case "distortion": {
-      scratchB = getOffscreen(scratchB, w, h);
-      const sctx = scratchB.getContext("2d");
-      if (!sctx) return;
-      sctx.clearRect(0, 0, w, h);
-      sctx.drawImage(buffer, 0, 0);
-      const strips = 32;
-      const sh = Math.ceil(h / strips);
-      const amp = intensity * w * 0.024;
-      ctx.clearRect(0, 0, w, h);
-      for (let i = 0; i < strips; i++) {
-        const sy = i * sh;
-        const wave = Math.sin(i * 0.45 + localTime * 7) * amp;
-        ctx.drawImage(scratchB, 0, sy, w, sh, wave, sy, w, sh);
-      }
-      break;
-    }
-
-    case "vhs": {
-      ctx.save();
-      ctx.fillStyle = `rgba(0,0,0,${(0.18 * intensity).toFixed(3)})`;
-      for (let y = 0; y < h; y += 4) {
-        ctx.fillRect(0, y, w, 1);
-      }
-      const barY = ((localTime * 110) % (h + 40)) - 20;
-      ctx.fillStyle = `rgba(255,255,255,${(0.12 * intensity).toFixed(3)})`;
-      ctx.fillRect(0, barY, w, 14);
-      ctx.globalCompositeOperation = "screen";
-      ctx.fillStyle = `rgba(255,140,80,${(0.06 * intensity).toFixed(3)})`;
-      ctx.fillRect(0, 0, w, h);
-      ctx.restore();
-      break;
-    }
-
-    case "film-grain":
-    case "noise": {
-      const grain = getGrainCanvas();
-      ctx.save();
-      ctx.globalCompositeOperation = presetId === "film-grain" ? "overlay" : "soft-light";
-      ctx.globalAlpha = Math.min(0.65, intensity * (presetId === "film-grain" ? 0.35 : 0.55));
-      const ox = Math.floor((localTime * 437) % 256);
-      const oy = Math.floor((localTime * 271) % 256);
-      const pat = ctx.createPattern(grain, "repeat");
-      if (pat) {
-        ctx.translate(-ox, -oy);
-        ctx.fillStyle = pat;
-        ctx.fillRect(ox, oy, w, h);
-      }
-      ctx.restore();
-      break;
-    }
-
-    case "glow": {
-      scratchB = getOffscreen(scratchB, w, h);
-      const sctx = scratchB.getContext("2d");
-      if (!sctx) return;
-      sctx.clearRect(0, 0, w, h);
-      sctx.filter = `blur(${(6 + intensity * 14).toFixed(1)}px) brightness(1.3)`;
-      sctx.drawImage(buffer, 0, 0);
-      sctx.filter = "none";
-      ctx.save();
-      ctx.globalCompositeOperation = "screen";
-      ctx.globalAlpha = Math.min(0.8, intensity * 0.65);
-      ctx.drawImage(scratchB, 0, 0);
-      ctx.restore();
-      break;
-    }
-
-    case "lens-flare": {
-      ctx.save();
-      ctx.globalCompositeOperation = "screen";
-      const fx = w * (0.2 + 0.15 * Math.sin(localTime * 0.9));
-      const fy = h * 0.25;
-      const g = ctx.createRadialGradient(fx, fy, 0, fx, fy, Math.max(w, h) * 0.45);
-      g.addColorStop(0, `rgba(255,250,210,${(0.75 * intensity).toFixed(3)})`);
-      g.addColorStop(0.2, `rgba(255,180,90,${(0.45 * intensity).toFixed(3)})`);
-      g.addColorStop(1, "rgba(255,120,40,0)");
-      ctx.fillStyle = g;
-      ctx.fillRect(0, 0, w, h);
-
-      // Subtle diagonal bokeh rings
-      for (const frac of [0.35, 0.55, 0.78]) {
-        const bx = fx + (w / 2 - fx) * frac * 2;
-        const by = fy + (h / 2 - fy) * frac * 2;
-        ctx.fillStyle = `rgba(180,225,255,${(0.12 * intensity).toFixed(3)})`;
-        ctx.beginPath();
-        ctx.arc(bx, by, Math.min(w, h) * (0.025 + frac * 0.04), 0, Math.PI * 2);
-        ctx.fill();
-      }
-      ctx.restore();
-      break;
-    }
-
-    case "light-leak": {
-      ctx.save();
-      ctx.globalCompositeOperation = "screen";
-      const lx = w * (0.1 + 0.8 * (0.5 + 0.5 * Math.sin(localTime * 1.1)));
-      const g = ctx.createRadialGradient(lx, h * 0.35, 0, lx, h * 0.5, w * 0.6);
-      g.addColorStop(0, `rgba(255,130,60,${(0.62 * intensity).toFixed(3)})`);
-      g.addColorStop(0.5, `rgba(240,70,130,${(0.32 * intensity).toFixed(3)})`);
-      g.addColorStop(1, "rgba(240,70,130,0)");
-      ctx.fillStyle = g;
-      ctx.fillRect(0, 0, w, h);
-      ctx.restore();
-      break;
-    }
-
-    case "flash": {
-      const pulse = Math.pow(Math.max(0, Math.sin(localTime * 9)), 4);
-      if (pulse > 0.01) {
-        ctx.save();
-        ctx.globalCompositeOperation = "screen";
-        ctx.fillStyle = `rgba(255,255,255,${(pulse * intensity * 0.9).toFixed(3)})`;
-        ctx.fillRect(0, 0, w, h);
-        ctx.restore();
-      }
-      break;
-    }
-
-    case "vignette": {
-      ctx.save();
-      const grad = ctx.createRadialGradient(
-        w / 2,
-        h / 2,
-        Math.min(w, h) * 0.22,
-        w / 2,
-        h / 2,
-        Math.hypot(w, h) * 0.56
-      );
-      grad.addColorStop(0, "rgba(0,0,0,0)");
-      grad.addColorStop(1, `rgba(0,0,0,${(0.9 * intensity).toFixed(3)})`);
-      ctx.fillStyle = grad;
-      ctx.fillRect(0, 0, w, h);
-      ctx.restore();
-      break;
-    }
-
-    case "shadow": {
-      ctx.save();
-      const grad = ctx.createLinearGradient(0, h * 0.3, 0, h);
-      grad.addColorStop(0, "rgba(0,0,0,0)");
-      grad.addColorStop(1, `rgba(0,0,0,${(0.78 * intensity).toFixed(3)})`);
-      ctx.fillStyle = grad;
-      ctx.fillRect(0, 0, w, h);
-      ctx.restore();
-      break;
-    }
-
-    case "shake": {
-      scratchB = getOffscreen(scratchB, w, h);
-      const sctx = scratchB.getContext("2d");
-      if (!sctx) return;
-      sctx.clearRect(0, 0, w, h);
-      sctx.drawImage(buffer, 0, 0);
-      const ox = Math.sin(localTime * 44) * w * 0.018 * intensity;
-      const oy = Math.cos(localTime * 51) * h * 0.018 * intensity;
-      ctx.clearRect(0, 0, w, h);
-      ctx.drawImage(scratchB, ox, oy);
-      break;
-    }
-
-    case "particles": {
-      ctx.save();
-      ctx.globalCompositeOperation = "screen";
-      const count = 36;
-      for (let i = 0; i < count; i++) {
-        const s1 = Math.sin(i * 127.1) * 43758.5453;
-        const r1 = s1 - Math.floor(s1);
-        const s2 = Math.sin(i * 311.7) * 43758.5453;
-        const r2 = s2 - Math.floor(s2);
-        const px = ((r1 + localTime * (0.015 + r2 * 0.025)) % 1) * w;
-        const py = ((r2 - localTime * (0.03 + r1 * 0.04)) % 1 + 1) % 1 * h;
-        const rad = (1.5 + (i % 4) * 1.4) * (h / 720);
-        const alpha = (0.3 + 0.4 * Math.sin(localTime * 3 + i)) * intensity;
-        ctx.fillStyle = i % 3 === 0 ? `rgba(255,235,180,${alpha})` : `rgba(255,255,255,${alpha})`;
-        ctx.beginPath();
-        ctx.arc(px, py, rad, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      ctx.restore();
-      break;
-    }
-  }
-}
+// Video effects & color grading are processed via effectsEngine.ts & filterEngine.ts
 
 // ---------------------------------------------------------------------------
 // Draw media / text / sticker into a provided 2D context
@@ -1145,7 +776,8 @@ function drawClipContent(
   localTime: number,
   tr: TransitionState,
   anim: ReturnType<typeof evaluateClipAnimations>,
-  ev: ReturnType<typeof evaluateClipState>
+  ev: ReturnType<typeof evaluateClipState>,
+  bypassFilters = false
 ) {
   const cx = w / 2 + (ev.x / 100) * w + tr.offsetX + anim.offsetX;
   const cy = h / 2 + (ev.y / 100) * h + tr.offsetY + anim.offsetY;
@@ -1156,11 +788,13 @@ function drawClipContent(
   const rot = ev.rotation + tr.rotation + anim.rotation;
 
   ctx.save();
-  ctx.filter = buildCanvasFilterString(clip.filters, {
-    brightness: ev.brightness,
-    contrast: ev.contrast,
-    extraBlur: tr.extraBlur,
-  });
+  ctx.filter = bypassFilters
+    ? (tr.extraBlur > 0.05 ? `blur(${tr.extraBlur.toFixed(1)}px)` : "none")
+    : buildCanvasFilterString(clip.filters, {
+        brightness: ev.brightness,
+        contrast: ev.contrast,
+        extraBlur: tr.extraBlur,
+      });
   ctx.translate(cx, cy);
   ctx.rotate((rot * Math.PI) / 180);
   ctx.scale(tr.scaleX * anim.scaleX, tr.scaleY * anim.scaleY);
@@ -1361,7 +995,8 @@ export function renderFrameToCanvas(
   clips: TimelineClip[],
   tracks: Track[],
   sources: RenderMediaSources,
-  time: number
+  time: number,
+  options: RenderFrameOptions = {}
 ) {
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
@@ -1457,12 +1092,14 @@ export function renderFrameToCanvas(
     );
     if (finalAlpha <= 0.002) continue;
 
-    const activeEffects = (clip.effects || []).filter(
-      (ef) =>
-        ef.enabled &&
-        localTime >= ef.startTime &&
-        localTime <= ef.startTime + ef.duration
-    );
+    const activeEffects = options.bypassEffects
+      ? []
+      : (clip.effects || []).filter(
+          (ef) =>
+            ef.enabled &&
+            localTime >= ef.startTime &&
+            localTime <= ef.startTime + ef.duration
+        );
 
     const needsBuffer =
       Boolean(clip.mask && clip.mask.type !== "none") ||
@@ -1472,26 +1109,20 @@ export function renderFrameToCanvas(
       tr.waveAmount > 0.01 ||
       tr.pixelAmount > 0.01 ||
       tr.wipeKind !== "none" ||
-      Math.abs(clip.filters.temperature ?? 0) > 0.01 ||
-      Math.abs(clip.filters.tint ?? 0) > 0.01 ||
-      (clip.filters.fade ?? 0) > 0.01 ||
-      (clip.filters.vignette ?? 0) > 0.01 ||
-      Math.abs((clip.filters.rgbR ?? 1) - 1) > 0.02 ||
-      Math.abs((clip.filters.rgbG ?? 1) - 1) > 0.02 ||
-      Math.abs((clip.filters.rgbB ?? 1) - 1) > 0.02;
+      doesFilterNeedBuffer(clip.filters, options.bypassFilters);
 
     ctx.save();
     ctx.globalAlpha = finalAlpha;
     ctx.globalCompositeOperation = (clip.blendMode || "source-over") as GlobalCompositeOperation;
 
     if (!needsBuffer) {
-      drawClipContent(ctx, clip, sources, w, h, localTime, tr, anim, ev);
+      drawClipContent(ctx, clip, sources, w, h, localTime, tr, anim, ev, options.bypassFilters);
     } else {
       scratchA = getOffscreen(scratchA, w, h);
       const bctx = scratchA.getContext("2d");
       if (bctx) {
         bctx.clearRect(0, 0, w, h);
-        drawClipContent(bctx, clip, sources, w, h, localTime, tr, anim, ev);
+        drawClipContent(bctx, clip, sources, w, h, localTime, tr, anim, ev, options.bypassFilters);
 
         // Chroma Key / Green Screen
         if (clip.chromaKey?.enabled) {
@@ -1503,19 +1134,45 @@ export function renderFrameToCanvas(
           );
         }
 
-        // Color grading washes
-        applyColorGradeOverlays(bctx, clip, w, h);
+        // Multi-layer Color Grading & Filter Stack (256-entry Tone LUT + Balance + Vignette + Stack)
+        applyColorGradingToBuffer(scratchA, clip.filters, {
+          isPreview: options.isPreview,
+          bypassFilters: options.bypassFilters,
+          skipBaseCssFilter: true,
+        });
 
         // Stacked timed video effects (keyframe effectIntensity multiplies all active effects)
         for (const ef of activeEffects) {
           const mult = ev.effectIntensityMultiplier;
-          applySingleEffect(scratchA, ef.presetId, Math.max(0, Math.min(1.5, ef.intensity * mult)), localTime - ef.startTime);
+          const resolvedParams = resolveEffectiveEffectParams(ef);
+          applyEffectPipeline(
+            scratchA,
+            resolvedParams,
+            Math.max(0, Math.min(1.5, ef.intensity * mult)),
+            localTime - ef.startTime,
+            {
+              isPreview: options.isPreview,
+              blendMode: ef.blendMode,
+            }
+          );
         }
 
         // Transition-driven effects
-        if (tr.glitchAmount > 0.01) applySingleEffect(scratchA, "glitch", tr.glitchAmount, localTime);
-        if (tr.waveAmount > 0.01) applySingleEffect(scratchA, "distortion", tr.waveAmount, localTime);
-        if (tr.pixelAmount > 0.01) applySingleEffect(scratchA, "pixelate", tr.pixelAmount, localTime);
+        if (tr.glitchAmount > 0.01) {
+          applyEffectPipeline(scratchA, resolveEffectBaseParams("glitch"), tr.glitchAmount, localTime, {
+            isPreview: options.isPreview,
+          });
+        }
+        if (tr.waveAmount > 0.01) {
+          applyEffectPipeline(scratchA, resolveEffectBaseParams("distortion"), tr.waveAmount, localTime, {
+            isPreview: options.isPreview,
+          });
+        }
+        if (tr.pixelAmount > 0.01) {
+          applyEffectPipeline(scratchA, resolveEffectBaseParams("pixelate"), tr.pixelAmount, localTime, {
+            isPreview: options.isPreview,
+          });
+        }
 
         // Geometric Mask
         if (clip.mask && clip.mask.type !== "none") {
@@ -1644,7 +1301,12 @@ export function computeClipLayoutRect(
 
   if (clip.type === "sticker" && clip.sticker) {
     const baseSize = Math.min(canvasW, canvasH) * 0.45;
-    const box = getStickerBaseBox(clip.sticker.kind, baseSize, clip.sticker.emoji);
+    const box = getStickerBaseBox(
+      clip.sticker.kind,
+      baseSize,
+      clip.sticker.emoji,
+      clip.sticker.assetId
+    );
     return {
       clipId: clip.id,
       type: clip.type,

@@ -32,7 +32,7 @@ export const ResetWorkspaceModal: React.FC<ResetWorkspaceModalProps> = ({
           <button
             onClick={onCancel}
             aria-label="Cancel reset"
-            className="w-7 h-7 rounded flex items-center justify-center text-[#8B93A5] hover:text-white hover:bg-[#1E222B] cursor-pointer"
+            className="w-9 h-9 sm:w-7 sm:h-7 rounded flex items-center justify-center text-[#8B93A5] hover:text-white hover:bg-[#1E222B] cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -54,13 +54,13 @@ export const ResetWorkspaceModal: React.FC<ResetWorkspaceModalProps> = ({
         <div className="px-4 py-3 border-t border-[#232732] bg-[#111318] flex items-center justify-end gap-2">
           <button
             onClick={onCancel}
-            className="h-8 px-3 rounded text-xs font-medium text-[#C2C7D2] hover:text-white hover:bg-[#1E222B] transition-colors cursor-pointer"
+            className="h-10 sm:h-8 px-3.5 rounded text-xs font-medium text-[#C2C7D2] hover:text-white hover:bg-[#1E222B] transition-colors cursor-pointer"
           >
             Cancel
           </button>
           <button
             onClick={onConfirm}
-            className="h-8 px-4 rounded bg-[#2F80ED] hover:bg-[#2670D4] text-white text-xs font-semibold transition-colors cursor-pointer"
+            className="h-10 sm:h-8 px-4 rounded bg-[#2F80ED] hover:bg-[#2670D4] text-white text-xs font-semibold transition-colors cursor-pointer"
           >
             Reset Workspace
           </button>

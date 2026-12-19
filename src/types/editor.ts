@@ -42,19 +42,57 @@ export type TransitionType =
 
 export type FilterCategory =
   | "cinematic"
+  | "movie"
+  | "hollywood"
+  | "teal-orange"
   | "vintage"
   | "retro"
   | "film"
-  | "portrait"
-  | "landscape"
+  | "analog-film"
+  | "bw"
+  | "monochrome"
   | "warm"
   | "cool"
   | "moody"
-  | "bw"
+  | "dramatic"
+  | "aesthetic"
+  | "pastel"
+  | "soft"
+  | "dreamy"
+  | "bright"
+  | "dark"
+  | "portrait"
+  | "beauty"
+  | "skin-tone"
+  | "landscape"
+  | "nature"
+  | "sunset"
+  | "night"
+  | "urban"
+  | "street"
+  | "travel"
+  | "food"
+  | "fashion"
+  | "wedding"
+  | "wedding-cinematic"
+  | "social"
+  | "instagram"
+  | "tiktok"
+  | "youtube"
+  | "gaming"
+  | "artistic"
+  | "matte"
+  | "high-contrast"
+  | "faded"
   | "colorful"
-  | "dramatic";
+  | "minimal"
+  | "pro-grading"
+  | "summer"
+  | "winter"
+  | "autumn"
+  | "spring";
 
-export type EffectPresetId =
+export type LegacyEffectPresetId =
   | "glitch"
   | "vhs"
   | "rgb-split"
@@ -74,13 +112,39 @@ export type EffectPresetId =
   | "distortion"
   | "particles";
 
+export type EffectPresetId = LegacyEffectPresetId | (string & {});
+
 export type EffectCategory =
-  | "glitch"
-  | "retro"
-  | "light"
+  | "cinematic"
   | "blur"
   | "motion"
-  | "particles";
+  | "glitch"
+  | "vhs"
+  | "retro"
+  | "vintage"
+  | "film"
+  | "light"
+  | "glow"
+  | "neon"
+  | "rgb"
+  | "distortion"
+  | "shake"
+  | "camera"
+  | "zoom"
+  | "flash"
+  | "particles"
+  | "noise"
+  | "color"
+  | "dream"
+  | "horror"
+  | "fantasy"
+  | "3d"
+  | "tv"
+  | "artistic"
+  | "professional"
+  | "social"
+  | "background"
+  | "creative";
 
 export type AnimationInType =
   | "none"
@@ -170,14 +234,138 @@ export interface Keyframe {
 
 export type ClipKeyframes = Partial<Record<KeyframeProperty, Keyframe[]>>;
 
+export type EffectParticleStyle =
+  | "none"
+  | "dust"
+  | "snow"
+  | "embers"
+  | "rain"
+  | "confetti"
+  | "fireflies"
+  | "hearts"
+  | "matrix"
+  | "stars"
+  | "bubbles"
+  | "leaves"
+  | "sparks"
+  | "bokeh";
+
+export type EffectMirrorMode =
+  | "none"
+  | "split-h"
+  | "split-v"
+  | "kaleido-4"
+  | "prism-3"
+  | "grid-4"
+  | "grid-9";
+
+export type EffectFlashMode =
+  | "none"
+  | "strobe"
+  | "lightning"
+  | "warm"
+  | "paparazzi"
+  | "rgb"
+  | "pulse";
+
+export type EffectFrameBorder =
+  | "none"
+  | "film-strip"
+  | "polaroid"
+  | "rec-hud"
+  | "viewfinder"
+  | "neon-frame"
+  | "soft-matte"
+  | "blur-pillar";
+
+export interface EffectParams {
+  // Motion / Camera / Zoom / 3D
+  zoom?: number;
+  zoomPulse?: number;
+  zoomSpeed?: number;
+  shake?: number;
+  shakeFreq?: number;
+  cameraRoll?: number;
+  anaglyph3D?: number;
+  perspectiveSlices?: number;
+  mirrorMode?: EffectMirrorMode;
+  pixelate?: number;
+  fisheye?: number;
+
+  // Distortion / Glitch / VHS / TV
+  glitchFreq?: number;
+  glitchAmount?: number;
+  rgbSplit?: number;
+  rgbAngle?: number;
+  distortion?: number;
+  waveFreq?: number;
+  scanlines?: number;
+  vhsTracking?: number;
+  crtCurve?: number;
+  halftone?: number;
+  edgeDetect?: number;
+  posterize?: number;
+  thermal?: number;
+
+  // Blur & Glow
+  blur?: number;
+  motionBlur?: number;
+  motionAngle?: number;
+  radialBlur?: number;
+  glow?: number;
+  glowColor?: string;
+  sharpen?: number;
+  tiltShift?: number;
+
+  // Color & LUT
+  brightness?: number;
+  contrast?: number;
+  saturation?: number;
+  temperature?: number;
+  tint?: number;
+  hue?: number;
+  sepia?: number;
+  grayscale?: number;
+  invert?: number;
+  fade?: number;
+  colorWashHex?: string;
+  colorWashAlpha?: number;
+  colorWashBlend?: BlendMode;
+
+  // Light / Flash / Frame / Grain / Particles
+  flashMode?: EffectFlashMode;
+  flash?: number;
+  flashFreq?: number;
+  leakColor?: string;
+  leakColor2?: string;
+  leakIntensity?: number;
+  flareColor?: string;
+  flareIntensity?: number;
+  flareX?: number;
+  flareY?: number;
+  vignette?: number;
+  vignetteColor?: string;
+  letterbox?: number;
+  frameBorder?: EffectFrameBorder;
+  grain?: number;
+  scratches?: number;
+  particleStyle?: EffectParticleStyle;
+  particleDensity?: number;
+  particleColor?: string;
+  speed?: number;
+}
+
 export interface VideoEffectItem {
   id: string;
   presetId: EffectPresetId;
   name: string;
+  category?: EffectCategory;
   intensity: number; // 0 to 1
   startTime: number; // offset inside clip (seconds)
   duration: number; // duration inside clip (seconds)
   enabled: boolean;
+  blendMode?: BlendMode;
+  params?: Partial<EffectParams>;
 }
 
 export interface ClipAnimationSettings {
@@ -257,6 +445,16 @@ export interface CropSettings {
   left: number; // % 0 to 45
 }
 
+export interface FilterLayerItem {
+  id: string;
+  presetId: string;
+  name: string;
+  category?: FilterCategory;
+  intensity: number; // 0 to 1
+  enabled: boolean;
+  settings: Partial<FilterSettings>;
+}
+
 export interface FilterSettings {
   brightness: number; // 0 to 2 (1 = normal)
   contrast: number; // 0 to 2 (1 = normal)
@@ -272,16 +470,28 @@ export interface FilterSettings {
   tint?: number; // -1 to 1 (default 0)
   highlights?: number; // -1 to 1 (default 0)
   shadows?: number; // -1 to 1 (default 0)
+  whites?: number; // -1 to 1 (default 0)
+  blacks?: number; // -1 to 1 (default 0)
+  gamma?: number; // 0.5 to 1.8 (default 1)
+  vibrance?: number; // -1 to 1 (default 0)
+  clarity?: number; // 0 to 1 (default 0)
   sharpness?: number; // 0 to 1 (default 0)
   fade?: number; // 0 to 1 (default 0)
   vignette?: number; // 0 to 1 (default 0)
   hue?: number; // -180 to 180 (default 0)
+  hslSatShift?: number; // -0.5 to 0.5 (default 0)
+  hslLumShift?: number; // -0.5 to 0.5 (default 0)
   rgbR?: number; // 0 to 2 (default 1)
   rgbG?: number; // 0 to 2 (default 1)
   rgbB?: number; // 0 to 2 (default 1)
   curveShadows?: number; // -0.5 to 0.5 (default 0)
   curveMidtones?: number; // -0.5 to 0.5 (default 0)
   curveHighlights?: number; // -0.5 to 0.5 (default 0)
+  colorBalanceShadowsHex?: string;
+  colorBalanceShadowsAmt?: number; // 0 to 0.6
+  colorBalanceHighlightsHex?: string;
+  colorBalanceHighlightsAmt?: number; // 0 to 0.6
+  stack?: FilterLayerItem[];
 }
 
 export interface TransitionSettings {
@@ -318,6 +528,7 @@ export interface StickerStyle {
   color: string;
   label?: string;
   emoji?: string; // standard Unicode emoji rendered natively on canvas
+  assetId?: string; // high-res SVG/graphic sticker asset id (e.g. "graphic:..." or "fluent:...")
 }
 
 export interface TimelineClip {

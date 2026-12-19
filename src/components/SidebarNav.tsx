@@ -3,59 +3,92 @@ import {
   FolderOpen,
   Music,
   Type,
-  Sticker,
+  Smile,
   Sparkles,
+  Sliders,
   ArrowLeftRight,
-  SlidersHorizontal,
+  Layers,
+  Clapperboard,
   ChevronLeft,
   ChevronRight,
-  Zap,
-  Layers,
 } from "lucide-react";
 import type { SidebarTab } from "../types/editor";
 
 interface SidebarNavProps {
   activeTab: SidebarTab;
   onSelectTab: (tab: SidebarTab) => void;
-  width: number;
-  collapsed: boolean;
-  onToggleCollapse: () => void;
-  mediaPanelCollapsed: boolean;
-  onExpandMediaPanel: () => void;
+  collapsed?: boolean;
+  onToggleCollapse?: () => void;
+  width?: number;
+  variant?: "sidebar" | "bottom";
+  hasOpenMobileSheet?: boolean;
 }
 
-const NAV_ITEMS: Array<{ id: SidebarTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
+const DESKTOP_NAV_ITEMS: { id: SidebarTab; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
   { id: "media", label: "Media", icon: FolderOpen },
   { id: "audio", label: "Audio", icon: Music },
   { id: "text", label: "Text", icon: Type },
-  { id: "stickers", label: "Stickers", icon: Sticker },
+  { id: "stickers", label: "Stickers", icon: Smile },
   { id: "effects", label: "Effects", icon: Sparkles },
-  { id: "transitions", label: "Transit", icon: ArrowLeftRight },
-  { id: "filters", label: "Filters", icon: SlidersHorizontal },
-  { id: "animations", label: "Animate", icon: Zap },
+  { id: "filters", label: "Filters", icon: Sliders },
+  { id: "transitions", label: "Transitions", icon: ArrowLeftRight },
+  { id: "animations", label: "Animate", icon: Clapperboard },
   { id: "layers", label: "Layers", icon: Layers },
 ];
 
 export const SidebarNav: React.FC<SidebarNavProps> = ({
   activeTab,
   onSelectTab,
-  width,
-  collapsed,
+  collapsed = false,
   onToggleCollapse,
-  mediaPanelCollapsed,
-  onExpandMediaPanel,
+  width = 68,
+  variant = "sidebar",
+  hasOpenMobileSheet = false,
 }) => {
+  if (variant === "bottom") {
+    return (
+      <nav
+        aria-label="Mobile editing tools"
+        className="w-full shrink-0 bg-[#14161B]/95 backdrop-blur-md border-t border-[#232732] select-none pb-safe z-30"
+      >
+        <div className="flex items-stretch overflow-x-auto no-scrollbar px-1 py-1 gap-0.5">
+          {DESKTOP_NAV_ITEMS.map((item) => {
+            const Icon = item.icon;
+            const isActive = hasOpenMobileSheet && activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => onSelectTab(item.id)}
+                className={`min-w-[54px] flex-1 h-[50px] px-1 rounded-xl flex flex-col items-center justify-center gap-1 transition-colors shrink-0 cursor-pointer ${
+                  isActive
+                    ? "bg-[#1D283D] text-[#60A5FA]"
+                    : "text-[#9AA3B5] active:bg-[#1E2330] active:text-white"
+                }`}
+              >
+                <Icon className="w-[18px] h-[18px] shrink-0" />
+                <span className="text-[10px] font-medium leading-none tracking-tight whitespace-nowrap">
+                  {item.label}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
+    );
+  }
+
   if (collapsed) {
     return (
       <nav
-        aria-label="Collapsed workspace tools"
-        className="w-7 h-full shrink-0 bg-[#101217] flex flex-col items-center py-2 select-none"
+        aria-label="Editing categories collapsed"
+        className="w-[28px] shrink-0 bg-[#14161B] border-r border-[#232732] flex flex-col items-center py-2 select-none"
       >
         <button
           onClick={onToggleCollapse}
-          title="Expand left sidebar"
-          aria-label="Expand left sidebar"
-          className="w-5 h-7 rounded flex items-center justify-center text-[#8B93A5] hover:text-white hover:bg-[#1E222B] transition-colors cursor-pointer"
+          title="Expand navigation sidebar"
+          aria-label="Expand navigation sidebar"
+          className="w-6 h-8 rounded bg-[#1A1D24] hover:bg-[#232834] text-[#9AA3B5] hover:text-white flex items-center justify-center cursor-pointer transition-colors"
         >
           <ChevronRight className="w-3.5 h-3.5" />
         </button>
@@ -63,67 +96,48 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
     );
   }
 
-  const isWide = width >= 108;
-  const isCompact = width < 62;
+  const showLabels = width >= 62;
 
   return (
     <nav
-      aria-label="Workspace tools"
-      className="w-full h-full bg-[#101217] flex flex-col py-2 select-none overflow-hidden"
+      aria-label="Editing categories"
+      style={{ width }}
+      className="shrink-0 bg-[#14161B] border-r border-[#232732] flex flex-col items-center py-2 gap-1 select-none overflow-y-auto overflow-x-hidden"
     >
-      <div className="flex-1 overflow-y-auto overflow-x-hidden flex flex-col items-center gap-1.5 px-1">
-        {NAV_ITEMS.map((item) => {
-          const Icon = item.icon;
-          const active = activeTab === item.id;
-          return (
-            <button
-              key={item.id}
-              onClick={() => {
-                onSelectTab(item.id);
-                if (mediaPanelCollapsed) onExpandMediaPanel();
-              }}
-              title={item.id === "transitions" ? "Transitions" : item.label}
-              className={`w-full rounded-md flex items-center transition-colors cursor-pointer ${
-                isWide
-                  ? "flex-row justify-start gap-2.5 px-2.5 py-2"
-                  : isCompact
-                    ? "flex-col justify-center py-2.5"
-                    : "flex-col justify-center gap-1 py-2"
-              } ${
-                active
-                  ? "bg-[#1D2433] text-[#60A5FA]"
-                  : "text-[#8B93A5] hover:text-[#E5E9F0] hover:bg-[#171A21]"
-              }`}
-            >
-              <Icon className="w-[18px] h-[18px] shrink-0" />
-              {!isCompact && (
-                <span
-                  className={`${
-                    isWide ? "text-xs" : "text-[10px]"
-                  } font-medium leading-none tracking-[0.01em] whitespace-nowrap truncate`}
-                >
-                  {item.label}
-                </span>
-              )}
-            </button>
-          );
-        })}
-      </div>
+      {DESKTOP_NAV_ITEMS.map((item) => {
+        const Icon = item.icon;
+        const active = activeTab === item.id;
+        return (
+          <button
+            key={item.id}
+            onClick={() => onSelectTab(item.id)}
+            title={item.label}
+            className={`w-[calc(100%-8px)] py-2 rounded-md flex flex-col items-center justify-center gap-1 transition-colors cursor-pointer ${
+              active
+                ? "bg-[#1D283D] text-[#60A5FA]"
+                : "text-[#8B93A5] hover:text-[#E5E9F0] hover:bg-[#1B1F28]"
+            }`}
+          >
+            <Icon className="w-[18px] h-[18px] shrink-0" />
+            {showLabels && (
+              <span className="text-[10px] font-medium leading-none tracking-tight truncate max-w-full px-1">
+                {item.label}
+              </span>
+            )}
+          </button>
+        );
+      })}
 
-      {/* Collapse button docked cleanly at bottom */}
-      <div className="pt-2 px-1 border-t border-[#1D212B] flex justify-center shrink-0">
+      {onToggleCollapse && (
         <button
           onClick={onToggleCollapse}
-          title="Collapse left sidebar"
-          aria-label="Collapse left sidebar"
-          className={`h-7 rounded flex items-center justify-center gap-1.5 text-[#7D8597] hover:text-white hover:bg-[#1A1E27] transition-colors cursor-pointer ${
-            isWide ? "w-full px-2.5 justify-start" : "w-9"
-          }`}
+          title="Collapse navigation sidebar"
+          aria-label="Collapse navigation sidebar"
+          className="mt-auto w-[calc(100%-8px)] py-1.5 rounded text-[#6E7685] hover:text-white hover:bg-[#1B1F28] flex items-center justify-center cursor-pointer transition-colors"
         >
-          <ChevronLeft className="w-3.5 h-3.5 shrink-0" />
-          {isWide && <span className="text-[11px] font-medium whitespace-nowrap">Collapse</span>}
+          <ChevronLeft className="w-3.5 h-3.5" />
         </button>
-      </div>
+      )}
     </nav>
   );
 };

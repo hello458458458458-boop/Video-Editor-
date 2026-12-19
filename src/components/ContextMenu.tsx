@@ -126,7 +126,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
       ref={ref}
       role="menu"
       style={{ left, top }}
-      className="fixed z-50 w-48 rounded-md bg-[#161922] border border-[#2C3344] shadow-2xl p-1 select-none"
+      className="fixed z-50 w-48 max-h-[calc(100dvh-16px)] overflow-y-auto rounded-md bg-[#161922] border border-[#2C3344] shadow-2xl p-1 select-none"
     >
       {isText && onEditText && !isLocked && (
         <Item icon={Type} label="Edit Text" shortcut="2×Click" onClick={onEditText} />

@@ -42,6 +42,7 @@ import {
   ChevronsUp,
   ChevronsDown,
   Droplet,
+  SlidersHorizontal as SlidersMore,
 } from "lucide-react";
 import type {
   AudioEqPreset,
@@ -52,11 +53,13 @@ import type {
   TimelineClip,
 } from "../types/editor";
 import { GOOGLE_FONTS_LIBRARY, loadGoogleFont } from "../engine/fontsLibrary";
-import { EMOJI_LIBRARY, STICKER_CATALOG } from "../engine/stickersLibrary";
+import { EMOJI_LIBRARY } from "../engine/stickersLibrary";
+import { PRO_STICKER_CATALOG } from "../engine/stickerAssets";
 import { loadEmojiPrefs, recordEmojiUsage } from "../engine/unicodeEmojiService";
 import { AUDIO_EQ_PRESETS } from "../engine/audioEffects";
 import { defaultFilters } from "../engine/timelineLogic";
 import { EmojiGlyph } from "./EmojiGlyph";
+import { StickerThumb } from "./StickerThumb";
 
 export interface FloatingAnchorBounds {
   left: number;
@@ -73,6 +76,8 @@ interface ContextualToolbarProps {
   isLocked: boolean;
   anchorBounds: FloatingAnchorBounds | null;
   isDragging?: boolean;
+  mobileMode?: boolean;
+  onOpenMobileProperties?: () => void;
   onUpdateClip: (clipId: string, patch: Partial<TimelineClip>) => void;
   onPushHistory: () => void;
   onOpenSidebarTab: (tab: SidebarTab) => void;
@@ -127,6 +132,8 @@ export const ContextualToolbar: React.FC<ContextualToolbarProps> = ({
   isLocked,
   anchorBounds,
   isDragging = false,
+  mobileMode = false,
+  onOpenMobileProperties,
   onUpdateClip,
   onPushHistory,
   onOpenSidebarTab,
@@ -173,7 +180,7 @@ export const ContextualToolbar: React.FC<ContextualToolbarProps> = ({
 
   // Compute smart floating coordinates anchored directly above (or below) the selected element
   useLayoutEffect(() => {
-    if (selectedClips.length === 0) return;
+    if (mobileMode || selectedClips.length === 0) return;
     const el = barRef.current;
     if (!el) return;
 
@@ -245,7 +252,9 @@ export const ContextualToolbar: React.FC<ContextualToolbarProps> = ({
       title={title}
       disabled={disabled}
       onClick={onClick}
-      className={`h-7 px-1.5 rounded-md text-[11px] font-medium flex items-center gap-1 shrink-0 whitespace-nowrap transition-colors duration-150 ${
+      className={`${
+        mobileMode ? "h-8 px-2" : "h-7 px-1.5"
+      } rounded-md text-[11px] font-medium flex items-center gap-1 shrink-0 whitespace-nowrap transition-colors duration-150 ${
         disabled
           ? "opacity-35 cursor-not-allowed text-[#6E7685]"
           : active
@@ -261,12 +270,15 @@ export const ContextualToolbar: React.FC<ContextualToolbarProps> = ({
 
   const Divider = () => <div className="h-4 w-px bg-[#2A3142] shrink-0 mx-0.5" />;
 
-  const wrapperClass = `absolute z-30 max-w-[calc(100%-16px)] pointer-events-auto select-none ${
-    isDragging ? "opacity-35 pointer-events-none" : "opacity-100"
-  } transition-opacity duration-100`;
+  const wrapperClass = mobileMode
+    ? "relative w-full shrink-0 bg-[#141720] border-t border-[#232732] z-30 select-none"
+    : `absolute z-30 max-w-[calc(100%-16px)] pointer-events-auto select-none ${
+        isDragging ? "opacity-35 pointer-events-none" : "opacity-100"
+      } transition-opacity duration-100`;
 
-  const pillClass =
-    "h-9 px-1.5 rounded-lg bg-[#161922]/95 backdrop-blur-md border border-[#2A3142] shadow-[0_8px_28px_rgba(0,0,0,0.55)] flex items-center gap-0.5 overflow-x-auto";
+  const pillClass = mobileMode
+    ? "h-11 px-2 flex items-center gap-1 overflow-x-auto no-scrollbar"
+    : "h-9 px-1.5 rounded-lg bg-[#161922]/95 backdrop-blur-md border border-[#2A3142] shadow-[0_8px_28px_rgba(0,0,0,0.55)] flex items-center gap-0.5 overflow-x-auto";
 
   // Multi-selection floating toolbar (2+ elements)
   if (selectedClips.length > 1) {
@@ -274,7 +286,7 @@ export const ContextualToolbar: React.FC<ContextualToolbarProps> = ({
     return (
       <div
         ref={barRef}
-        style={{ left: pos.left, top: pos.top }}
+        style={mobileMode ? undefined : { left: pos.left, top: pos.top }}
         className={wrapperClass}
         onPointerDown={(e) => e.stopPropagation()}
       >
@@ -317,6 +329,15 @@ export const ContextualToolbar: React.FC<ContextualToolbarProps> = ({
           <Btn danger title="Delete (Del)" onClick={onDeleteSelected}>
             <Trash2 className="w-3.5 h-3.5" />
           </Btn>
+          {mobileMode && onOpenMobileProperties && (
+            <>
+              <Divider />
+              <Btn title="Open properties inspector" onClick={onOpenMobileProperties}>
+                <SlidersMore className="w-3.5 h-3.5" />
+                <span className="text-[10px]">More</span>
+              </Btn>
+            </>
+          )}
         </div>
       </div>
     );
@@ -345,7 +366,7 @@ export const ContextualToolbar: React.FC<ContextualToolbarProps> = ({
   return (
     <div
       ref={barRef}
-      style={{ left: pos.left, top: pos.top }}
+      style={mobileMode ? undefined : { left: pos.left, top: pos.top }}
       className={wrapperClass}
       onPointerDown={(e) => e.stopPropagation()}
     >
@@ -381,6 +402,7 @@ export const ContextualToolbar: React.FC<ContextualToolbarProps> = ({
           <>
             <Btn disabled={isLocked} title="Edit text" onClick={onEnterTextEdit}>
               <Type className="w-3.5 h-3.5" />
+              {mobileMode && <span>Edit</span>}
             </Btn>
 
             <select
@@ -394,7 +416,7 @@ export const ContextualToolbar: React.FC<ContextualToolbarProps> = ({
                 onPushHistory();
                 updateText({ fontFamily: fam });
               }}
-              className="h-7 max-w-[116px] rounded-md bg-[#0E1016] border border-[#283042] px-1.5 text-[11px] text-[#E6EAF2] outline-none focus:border-[#2F80ED] shrink-0"
+              className="h-7 max-w-[110px] rounded-md bg-[#0E1016] border border-[#283042] px-1.5 text-[11px] text-[#E6EAF2] outline-none focus:border-[#2F80ED] shrink-0"
             >
               {GOOGLE_FONTS_LIBRARY.map((f) => (
                 <option key={f.family} value={f.family}>
@@ -410,7 +432,7 @@ export const ContextualToolbar: React.FC<ContextualToolbarProps> = ({
                 disabled={isLocked}
                 title="Decrease size"
                 onClick={() => updateText({ fontSize: clamp(clip.text!.fontSize - 2, 12, 220) })}
-                className="w-5 h-full text-[#9AA3B5] hover:text-white text-xs cursor-pointer"
+                className="w-6 sm:w-5 h-full text-[#9AA3B5] hover:text-white text-xs cursor-pointer"
               >
                 −
               </button>
@@ -432,48 +454,11 @@ export const ContextualToolbar: React.FC<ContextualToolbarProps> = ({
                 disabled={isLocked}
                 title="Increase size"
                 onClick={() => updateText({ fontSize: clamp(clip.text!.fontSize + 2, 12, 220) })}
-                className="w-5 h-full text-[#9AA3B5] hover:text-white text-xs cursor-pointer"
+                className="w-6 sm:w-5 h-full text-[#9AA3B5] hover:text-white text-xs cursor-pointer"
               >
                 +
               </button>
             </div>
-
-            <Divider />
-
-            <Btn
-              disabled={isLocked}
-              active={clip.text.bold}
-              title="Bold"
-              onClick={() => {
-                onPushHistory();
-                const nb = !clip.text!.bold;
-                updateText({ bold: nb, fontWeight: nb ? 700 : 400 });
-              }}
-            >
-              <Bold className="w-3.5 h-3.5" />
-            </Btn>
-            <Btn
-              disabled={isLocked}
-              active={clip.text.italic}
-              title="Italic"
-              onClick={() => {
-                onPushHistory();
-                updateText({ italic: !clip.text!.italic });
-              }}
-            >
-              <Italic className="w-3.5 h-3.5" />
-            </Btn>
-            <Btn
-              disabled={isLocked}
-              active={Boolean(clip.text.underline)}
-              title="Underline"
-              onClick={() => {
-                onPushHistory();
-                updateText({ underline: !clip.text!.underline });
-              }}
-            >
-              <Underline className="w-3.5 h-3.5" />
-            </Btn>
 
             <label
               title="Text color"
@@ -493,10 +478,6 @@ export const ContextualToolbar: React.FC<ContextualToolbarProps> = ({
               />
             </label>
 
-            <Btn disabled={isLocked} active={openPop === "bg"} title="Text background" onClick={() => togglePop("bg")}>
-              <Palette className="w-3.5 h-3.5" />
-            </Btn>
-
             <Btn
               disabled={isLocked}
               title={`Alignment: ${clip.text.align}`}
@@ -514,34 +495,85 @@ export const ContextualToolbar: React.FC<ContextualToolbarProps> = ({
               )}
             </Btn>
 
-            <Btn disabled={isLocked} active={openPop === "spacing"} title="Letter & line spacing" onClick={() => togglePop("spacing")}>
-              <span className="text-[10px] font-mono leading-none">A↔</span>
-            </Btn>
-            <Btn disabled={isLocked} active={openPop === "textfx"} title="Shadow & outline" onClick={() => togglePop("textfx")}>
-              <Sparkles className="w-3.5 h-3.5" />
-            </Btn>
-            <Btn disabled={isLocked} active={openPop === "opacity"} title="Opacity" onClick={() => togglePop("opacity")}>
-              <Droplet className="w-3.5 h-3.5" />
-            </Btn>
-            <Btn disabled={isLocked} active={openPop === "position"} title="Position & size" onClick={() => togglePop("position")}>
-              <Move className="w-3.5 h-3.5" />
-            </Btn>
-            <Btn disabled={isLocked} active={openPop === "text-anim"} title="Animation" onClick={() => togglePop("text-anim")}>
-              <Zap className="w-3.5 h-3.5" />
-            </Btn>
+            {!mobileMode && (
+              <>
+                <Divider />
+                <Btn
+                  disabled={isLocked}
+                  active={clip.text.bold}
+                  title="Bold"
+                  onClick={() => {
+                    onPushHistory();
+                    const nb = !clip.text!.bold;
+                    updateText({ bold: nb, fontWeight: nb ? 700 : 400 });
+                  }}
+                >
+                  <Bold className="w-3.5 h-3.5" />
+                </Btn>
+                <Btn
+                  disabled={isLocked}
+                  active={clip.text.italic}
+                  title="Italic"
+                  onClick={() => {
+                    onPushHistory();
+                    updateText({ italic: !clip.text!.italic });
+                  }}
+                >
+                  <Italic className="w-3.5 h-3.5" />
+                </Btn>
+                <Btn
+                  disabled={isLocked}
+                  active={Boolean(clip.text.underline)}
+                  title="Underline"
+                  onClick={() => {
+                    onPushHistory();
+                    updateText({ underline: !clip.text!.underline });
+                  }}
+                >
+                  <Underline className="w-3.5 h-3.5" />
+                </Btn>
+                <Btn disabled={isLocked} active={openPop === "bg"} title="Text background" onClick={() => togglePop("bg")}>
+                  <Palette className="w-3.5 h-3.5" />
+                </Btn>
+                <Btn disabled={isLocked} active={openPop === "spacing"} title="Letter & line spacing" onClick={() => togglePop("spacing")}>
+                  <span className="text-[10px] font-mono leading-none">A↔</span>
+                </Btn>
+                <Btn disabled={isLocked} active={openPop === "textfx"} title="Shadow & outline" onClick={() => togglePop("textfx")}>
+                  <Sparkles className="w-3.5 h-3.5" />
+                </Btn>
+                <Btn disabled={isLocked} active={openPop === "opacity"} title="Opacity" onClick={() => togglePop("opacity")}>
+                  <Droplet className="w-3.5 h-3.5" />
+                </Btn>
+                <Btn disabled={isLocked} active={openPop === "position"} title="Position & size" onClick={() => togglePop("position")}>
+                  <Move className="w-3.5 h-3.5" />
+                </Btn>
+                <Btn disabled={isLocked} active={openPop === "text-anim"} title="Animation" onClick={() => togglePop("text-anim")}>
+                  <Zap className="w-3.5 h-3.5" />
+                </Btn>
+              </>
+            )}
           </>
         )}
 
         {/* ==================== IMAGE ==================== */}
         {clip.type === "image" && (
           <>
-            <Btn disabled={isLocked} title="Replace image" onClick={() => replaceInputRef.current?.click()}>
-              <Upload className="w-3.5 h-3.5" />
-              <span>Replace</span>
-            </Btn>
-            <Divider />
+            {!mobileMode && (
+              <>
+                <Btn disabled={isLocked} title="Replace image" onClick={() => replaceInputRef.current?.click()}>
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>Replace</span>
+                </Btn>
+                <Divider />
+              </>
+            )}
             <Btn disabled={isLocked} active={openPop === "crop"} title="Crop" onClick={() => togglePop("crop")}>
               <Crop className="w-3.5 h-3.5" />
+              {mobileMode && <span>Crop</span>}
+            </Btn>
+            <Btn disabled={isLocked} active={openPop === "rotate"} title="Rotate" onClick={() => togglePop("rotate")}>
+              <RotateCw className="w-3.5 h-3.5" />
+              {mobileMode && <span>Rotate</span>}
             </Btn>
             <Btn
               disabled={isLocked}
@@ -553,108 +585,117 @@ export const ContextualToolbar: React.FC<ContextualToolbarProps> = ({
               }}
             >
               <FlipHorizontal className="w-3.5 h-3.5" />
-            </Btn>
-            <Btn
-              disabled={isLocked}
-              active={Boolean(clip.transform.flipY)}
-              title="Flip vertical"
-              onClick={() => {
-                onPushHistory();
-                updateTransform({ flipY: !clip.transform.flipY });
-              }}
-            >
-              <FlipVertical className="w-3.5 h-3.5" />
-            </Btn>
-            <Btn disabled={isLocked} active={openPop === "rotate"} title="Rotate" onClick={() => togglePop("rotate")}>
-              <RotateCw className="w-3.5 h-3.5" />
-            </Btn>
-            <Divider />
-            <Btn
-              disabled={isLocked}
-              active={openPop === "adjust"}
-              title="Brightness, contrast, saturation"
-              onClick={() => togglePop("adjust")}
-            >
-              <SlidersHorizontal className="w-3.5 h-3.5" />
-            </Btn>
-            <Btn title="Filters" onClick={() => onOpenSidebarTab("filters")}>
-              <span>Filters</span>
+              {mobileMode && <span>Flip</span>}
             </Btn>
             <Btn disabled={isLocked} active={openPop === "opacity"} title="Opacity" onClick={() => togglePop("opacity")}>
               <Droplet className="w-3.5 h-3.5" />
+              {mobileMode && <span>Opacity</span>}
             </Btn>
-            <Btn disabled={isLocked} active={openPop === "position"} title="Position & size" onClick={() => togglePop("position")}>
-              <Move className="w-3.5 h-3.5" />
-            </Btn>
+            {!mobileMode && (
+              <>
+                <Btn
+                  disabled={isLocked}
+                  active={Boolean(clip.transform.flipY)}
+                  title="Flip vertical"
+                  onClick={() => {
+                    onPushHistory();
+                    updateTransform({ flipY: !clip.transform.flipY });
+                  }}
+                >
+                  <FlipVertical className="w-3.5 h-3.5" />
+                </Btn>
+                <Divider />
+                <Btn
+                  disabled={isLocked}
+                  active={openPop === "adjust"}
+                  title="Brightness, contrast, saturation"
+                  onClick={() => togglePop("adjust")}
+                >
+                  <SlidersHorizontal className="w-3.5 h-3.5" />
+                </Btn>
+                <Btn title="Filters" onClick={() => onOpenSidebarTab("filters")}>
+                  <span>Filters</span>
+                </Btn>
+                <Btn disabled={isLocked} active={openPop === "position"} title="Position & size" onClick={() => togglePop("position")}>
+                  <Move className="w-3.5 h-3.5" />
+                </Btn>
+              </>
+            )}
           </>
         )}
 
         {/* ==================== VIDEO ==================== */}
         {clip.type === "video" && (
           <>
-            <Btn disabled={isLocked} active={openPop === "crop"} title="Crop" onClick={() => togglePop("crop")}>
-              <Crop className="w-3.5 h-3.5" />
-            </Btn>
-            <Btn disabled={isLocked} active={openPop === "rotate"} title="Rotate" onClick={() => togglePop("rotate")}>
-              <RotateCw className="w-3.5 h-3.5" />
-            </Btn>
-            <Btn
-              disabled={isLocked}
-              active={Boolean(clip.transform.flipX)}
-              title="Flip horizontal"
-              onClick={() => {
-                onPushHistory();
-                updateTransform({ flipX: !clip.transform.flipX });
-              }}
-            >
-              <FlipHorizontal className="w-3.5 h-3.5" />
-            </Btn>
-            <Btn
-              disabled={isLocked}
-              active={Boolean(clip.transform.flipY)}
-              title="Flip vertical"
-              onClick={() => {
-                onPushHistory();
-                updateTransform({ flipY: !clip.transform.flipY });
-              }}
-            >
-              <FlipVertical className="w-3.5 h-3.5" />
-            </Btn>
-            <Divider />
             <Btn disabled={isLocked} active={openPop === "speed"} title="Speed" onClick={() => togglePop("speed")}>
               <Gauge className="w-3.5 h-3.5" />
               <span className="font-mono text-[10px] tabular-nums">{clip.speed.toFixed(1)}×</span>
             </Btn>
-            <Btn
-              disabled={isLocked}
-              active={Boolean(clip.reversed)}
-              title="Reverse playback"
-              onClick={() => {
-                onPushHistory();
-                onUpdateClip(clip.id, { reversed: !clip.reversed });
-              }}
-            >
-              <Undo2 className="w-3.5 h-3.5" />
-            </Btn>
             <Btn disabled={isLocked} active={openPop === "volume"} title="Volume & fade" onClick={() => togglePop("volume")}>
               {clip.muted ? <VolumeX className="w-3.5 h-3.5 text-[#F87171]" /> : <Volume2 className="w-3.5 h-3.5" />}
+              {mobileMode && <span>Vol</span>}
             </Btn>
-            <Divider />
-            <Btn disabled={isLocked} active={openPop === "adjust"} title="Color adjustment" onClick={() => togglePop("adjust")}>
-              <SlidersHorizontal className="w-3.5 h-3.5" />
-            </Btn>
-            <Btn title="Filters" onClick={() => onOpenSidebarTab("filters")}>
-              <span>Filters</span>
-            </Btn>
-            <Btn title="Effects" onClick={() => onOpenSidebarTab("effects")}>
-              <Sparkles className="w-3.5 h-3.5" />
-            </Btn>
-            <Btn title="Animation" onClick={() => onOpenSidebarTab("animations")}>
-              <Zap className="w-3.5 h-3.5" />
+            <Btn disabled={isLocked} active={openPop === "crop"} title="Crop" onClick={() => togglePop("crop")}>
+              <Crop className="w-3.5 h-3.5" />
+              {mobileMode && <span>Crop</span>}
             </Btn>
             <Btn disabled={isLocked} title="Split at playhead (S)" onClick={onSplitAtPlayhead}>
               <Scissors className="w-3.5 h-3.5" />
+              {mobileMode && <span>Split</span>}
             </Btn>
+            {!mobileMode && (
+              <>
+                <Btn disabled={isLocked} active={openPop === "rotate"} title="Rotate" onClick={() => togglePop("rotate")}>
+                  <RotateCw className="w-3.5 h-3.5" />
+                </Btn>
+                <Btn
+                  disabled={isLocked}
+                  active={Boolean(clip.transform.flipX)}
+                  title="Flip horizontal"
+                  onClick={() => {
+                    onPushHistory();
+                    updateTransform({ flipX: !clip.transform.flipX });
+                  }}
+                >
+                  <FlipHorizontal className="w-3.5 h-3.5" />
+                </Btn>
+                <Btn
+                  disabled={isLocked}
+                  active={Boolean(clip.transform.flipY)}
+                  title="Flip vertical"
+                  onClick={() => {
+                    onPushHistory();
+                    updateTransform({ flipY: !clip.transform.flipY });
+                  }}
+                >
+                  <FlipVertical className="w-3.5 h-3.5" />
+                </Btn>
+                <Divider />
+                <Btn
+                  disabled={isLocked}
+                  active={Boolean(clip.reversed)}
+                  title="Reverse playback"
+                  onClick={() => {
+                    onPushHistory();
+                    onUpdateClip(clip.id, { reversed: !clip.reversed });
+                  }}
+                >
+                  <Undo2 className="w-3.5 h-3.5" />
+                </Btn>
+                <Btn disabled={isLocked} active={openPop === "adjust"} title="Color adjustment" onClick={() => togglePop("adjust")}>
+                  <SlidersHorizontal className="w-3.5 h-3.5" />
+                </Btn>
+                <Btn title="Filters" onClick={() => onOpenSidebarTab("filters")}>
+                  <span>Filters</span>
+                </Btn>
+                <Btn title="Effects" onClick={() => onOpenSidebarTab("effects")}>
+                  <Sparkles className="w-3.5 h-3.5" />
+                </Btn>
+                <Btn title="Animation" onClick={() => onOpenSidebarTab("animations")}>
+                  <Zap className="w-3.5 h-3.5" />
+                </Btn>
+              </>
+            )}
           </>
         )}
 
@@ -663,19 +704,26 @@ export const ContextualToolbar: React.FC<ContextualToolbarProps> = ({
           <>
             <Btn disabled={isLocked} active={openPop === "replace-sticker"} title="Replace sticker" onClick={() => togglePop("replace-sticker")}>
               <RefreshCw className="w-3.5 h-3.5" />
-            </Btn>
-            <Btn disabled={isLocked} active={openPop === "position"} title="Resize & position" onClick={() => togglePop("position")}>
-              <Move className="w-3.5 h-3.5" />
+              {mobileMode && <span>Replace</span>}
             </Btn>
             <Btn disabled={isLocked} active={openPop === "rotate"} title="Rotate" onClick={() => togglePop("rotate")}>
               <RotateCw className="w-3.5 h-3.5" />
+              {mobileMode && <span>Rotate</span>}
             </Btn>
             <Btn disabled={isLocked} active={openPop === "opacity"} title="Opacity" onClick={() => togglePop("opacity")}>
               <Droplet className="w-3.5 h-3.5" />
+              {mobileMode && <span>Opacity</span>}
             </Btn>
-            <Btn title="Animation" onClick={() => onOpenSidebarTab("animations")}>
-              <Zap className="w-3.5 h-3.5" />
-            </Btn>
+            {!mobileMode && (
+              <>
+                <Btn disabled={isLocked} active={openPop === "position"} title="Resize & position" onClick={() => togglePop("position")}>
+                  <Move className="w-3.5 h-3.5" />
+                </Btn>
+                <Btn title="Animation" onClick={() => onOpenSidebarTab("animations")}>
+                  <Zap className="w-3.5 h-3.5" />
+                </Btn>
+              </>
+            )}
           </>
         )}
 
@@ -690,54 +738,71 @@ export const ContextualToolbar: React.FC<ContextualToolbarProps> = ({
             >
               {clip.muted ? <VolumeX className="w-3.5 h-3.5 text-[#F87171]" /> : <Volume2 className="w-3.5 h-3.5" />}
             </Btn>
-            <input
-              type="range"
-              disabled={isLocked}
-              min={0}
-              max={2}
-              step={0.02}
-              value={clip.muted ? 0 : clip.volume}
-              onChange={(e) => onUpdateClip(clip.id, { volume: parseFloat(e.target.value), muted: false })}
-              aria-label="Audio volume"
-              className="w-16 mx-1"
-            />
-            <span className="font-mono text-[10px] text-[#D4D9E4] w-8 tabular-nums">
-              {Math.round((clip.muted ? 0 : clip.volume) * 100)}%
-            </span>
-            <Divider />
-            <Btn disabled={isLocked} active={openPop === "volume"} title="Fade in & out" onClick={() => togglePop("volume")}>
-              <span>Fade</span>
+            {!mobileMode && (
+              <>
+                <input
+                  type="range"
+                  disabled={isLocked}
+                  min={0}
+                  max={2}
+                  step={0.02}
+                  value={clip.muted ? 0 : clip.volume}
+                  onChange={(e) => onUpdateClip(clip.id, { volume: parseFloat(e.target.value), muted: false })}
+                  aria-label="Audio volume"
+                  className="w-16 mx-1"
+                />
+                <span className="font-mono text-[10px] text-[#D4D9E4] w-8 tabular-nums">
+                  {Math.round((clip.muted ? 0 : clip.volume) * 100)}%
+                </span>
+                <Divider />
+              </>
+            )}
+            <Btn disabled={isLocked} active={openPop === "volume"} title="Volume & fade" onClick={() => togglePop("volume")}>
+              <span>{mobileMode ? `${Math.round((clip.muted ? 0 : clip.volume) * 100)}%` : "Fade"}</span>
             </Btn>
             <Btn disabled={isLocked} active={openPop === "speed"} title="Speed" onClick={() => togglePop("speed")}>
               <Gauge className="w-3.5 h-3.5" />
               <span className="font-mono text-[10px] tabular-nums">{clip.speed.toFixed(1)}×</span>
             </Btn>
-            <Btn disabled={isLocked} active={openPop === "audio-trim"} title="Trim" onClick={() => togglePop("audio-trim")}>
-              <span>Trim</span>
-            </Btn>
             <Btn disabled={isLocked} title="Split at playhead (S)" onClick={onSplitAtPlayhead}>
               <Scissors className="w-3.5 h-3.5" />
+              {mobileMode && <span>Split</span>}
             </Btn>
-            <Btn disabled={isLocked} active={openPop === "audio-fx"} title="EQ & cleanup" onClick={() => togglePop("audio-fx")}>
-              <AudioLines className="w-3.5 h-3.5" />
-            </Btn>
+            {!mobileMode && (
+              <>
+                <Btn disabled={isLocked} active={openPop === "audio-trim"} title="Trim" onClick={() => togglePop("audio-trim")}>
+                  <span>Trim</span>
+                </Btn>
+                <Btn disabled={isLocked} active={openPop === "audio-fx"} title="EQ & cleanup" onClick={() => togglePop("audio-fx")}>
+                  <AudioLines className="w-3.5 h-3.5" />
+                </Btn>
+              </>
+            )}
           </>
         )}
 
         {/* Shared trailing utilities */}
         <Divider />
-        {clip.type !== "audio" && (
+        {mobileMode && onOpenMobileProperties && (
+          <Btn title="More properties & effects" onClick={onOpenMobileProperties}>
+            <SlidersMore className="w-3.5 h-3.5 text-[#60A5FA]" />
+            <span>More</span>
+          </Btn>
+        )}
+        {!mobileMode && clip.type !== "audio" && (
           <Btn active={openPop === "layer"} title="Layer order" onClick={() => togglePop("layer")}>
             <Layers className="w-3.5 h-3.5" />
           </Btn>
         )}
-        <Btn
-          active={Boolean(clip.locked)}
-          title={clip.locked ? "Unlock" : "Lock"}
-          onClick={() => onUpdateClip(clip.id, { locked: !clip.locked })}
-        >
-          {clip.locked ? <Lock className="w-3.5 h-3.5" /> : <Unlock className="w-3.5 h-3.5" />}
-        </Btn>
+        {!mobileMode && (
+          <Btn
+            active={Boolean(clip.locked)}
+            title={clip.locked ? "Unlock" : "Lock"}
+            onClick={() => onUpdateClip(clip.id, { locked: !clip.locked })}
+          >
+            {clip.locked ? <Lock className="w-3.5 h-3.5" /> : <Unlock className="w-3.5 h-3.5" />}
+          </Btn>
+        )}
         <Btn title="Duplicate (Ctrl+D)" onClick={onDuplicateSelected}>
           <Copy className="w-3.5 h-3.5" />
         </Btn>
@@ -749,8 +814,8 @@ export const ContextualToolbar: React.FC<ContextualToolbarProps> = ({
       {/* ==================== POPOVERS ==================== */}
       {openPop && (
         <div
-          className={`absolute left-1/2 -translate-x-1/2 w-64 max-w-[90vw] rounded-lg bg-[#161922]/98 backdrop-blur-md border border-[#2C3344] shadow-2xl p-3 space-y-2.5 z-40 ${
-            pos.popUp ? "bottom-full mb-1.5" : "top-full mt-1.5"
+          className={`absolute left-1/2 -translate-x-1/2 w-64 max-w-[92vw] rounded-lg bg-[#161922]/98 backdrop-blur-md border border-[#2C3344] shadow-2xl p-3 space-y-2.5 z-40 ${
+            mobileMode || pos.popUp ? "bottom-full mb-1.5" : "top-full mt-1.5"
           }`}
         >
           {openPop === "bg" && clip.text && (
@@ -1177,8 +1242,38 @@ export const ContextualToolbar: React.FC<ContextualToolbarProps> = ({
           )}
 
           {openPop === "replace-sticker" && clip.sticker && (
-            <div className="space-y-2 max-h-60 overflow-y-auto">
-              <div className="grid grid-cols-6 gap-1">
+            <div className="space-y-2 max-h-64 overflow-y-auto">
+              <div className="grid grid-cols-4 gap-1">
+                {PRO_STICKER_CATALOG.slice(0, 8).map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    title={item.name}
+                    onClick={() => {
+                      onPushHistory();
+                      onUpdateClip(clip.id, {
+                        name: item.name,
+                        sticker: {
+                          kind: item.kind,
+                          color: item.color,
+                          label: item.label,
+                          emoji: undefined,
+                          assetId: item.assetId,
+                        },
+                      });
+                      setOpenPop(null);
+                    }}
+                    className="h-10 p-1 rounded bg-[#101217] hover:bg-[#1E2330] flex items-center justify-center cursor-pointer"
+                  >
+                    <StickerThumb
+                      assetId={item.assetId}
+                      alt={item.name}
+                      className="max-w-full max-h-full w-auto h-auto object-contain"
+                    />
+                  </button>
+                ))}
+              </div>
+              <div className="grid grid-cols-6 gap-1 pt-1 border-t border-[#232732]">
                 {(() => {
                   const recents = loadEmojiPrefs().recents;
                   const seen = new Set<string>();
@@ -1195,7 +1290,7 @@ export const ContextualToolbar: React.FC<ContextualToolbarProps> = ({
                       merged.push({ char: em.char, name: em.name });
                     }
                   }
-                  return merged.slice(0, 24).map((em) => (
+                  return merged.slice(0, 18).map((em) => (
                     <button
                       key={em.char}
                       type="button"
@@ -1204,7 +1299,12 @@ export const ContextualToolbar: React.FC<ContextualToolbarProps> = ({
                         recordEmojiUsage(em.char);
                         onPushHistory();
                         onUpdateClip(clip.id, {
-                          sticker: { kind: "star", color: "#FFFFFF", emoji: em.char },
+                          sticker: {
+                            kind: "star",
+                            color: "#FFFFFF",
+                            emoji: em.char,
+                            assetId: undefined,
+                          },
                         });
                         setOpenPop(null);
                       }}
@@ -1227,33 +1327,8 @@ export const ContextualToolbar: React.FC<ContextualToolbarProps> = ({
                 }}
                 className="w-full h-7 rounded bg-[#1D283D] hover:bg-[#243450] border border-[#2F80ED]/60 text-[10px] font-medium text-[#60A5FA] cursor-pointer transition-colors"
               >
-                Browse all Unicode emojis
+                Browse full Stickers & Emojis library
               </button>
-              <div className="grid grid-cols-2 gap-1 pt-1 border-t border-[#232732]">
-                {STICKER_CATALOG.filter((s) => !s.emoji)
-                  .slice(0, 8)
-                  .map((item) => (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => {
-                        onPushHistory();
-                        onUpdateClip(clip.id, {
-                          sticker: {
-                            kind: item.kind as StickerKind,
-                            color: item.color,
-                            label: item.label,
-                            emoji: undefined,
-                          },
-                        });
-                        setOpenPop(null);
-                      }}
-                      className="h-7 px-2 rounded bg-[#101217] hover:bg-[#1E2330] text-[10px] text-[#D2D6E0] truncate text-left cursor-pointer"
-                    >
-                      {item.name}
-                    </button>
-                  ))}
-              </div>
             </div>
           )}
 

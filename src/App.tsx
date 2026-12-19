@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { PanelLeftClose, PanelLeftOpen, PanelRightOpen } from "lucide-react";
 import {
   type AspectRatio,
+  type FilterSettings,
   type MediaAsset,
   type ProjectData,
   type SidebarTab,
@@ -15,6 +16,7 @@ import {
 import {
   applyExplicitVisualOrder,
   cloneClipForClipboard,
+  cloneFilters,
   createClipFromMedia,
   createEmptyProject,
   createStickerClip,
@@ -69,6 +71,8 @@ import { AnimationsPanel } from "./components/panels/AnimationsPanel";
 import { LayersPanel } from "./components/panels/LayersPanel";
 import { ContextMenu, type ContextMenuState } from "./components/ContextMenu";
 import { ensureFontsLoadedForClips } from "./engine/fontsLibrary";
+import { useResponsiveViewport } from "./engine/responsive";
+import { MobileBottomSheet } from "./components/MobileBottomSheet";
 
 const PANEL_LABELS: Record<SidebarTab, string> = {
   media: "Media Library",
@@ -125,6 +129,18 @@ export default function App() {
   const [showResetConfirm, setShowResetConfirm] = useState(false);
   const [recentProjects, setRecentProjects] = useState<ProjectData[]>([]);
   const [settings, setSettings] = useState<StudioSettings>(() => loadStudioSettings());
+
+  // Responsive viewport detection (Desktop >=1440, Laptop 1024-1439, Tablet 768-1023, Mobile 320-767)
+  const vp = useResponsiveViewport();
+  const isPortraitTablet = vp.isTablet && !vp.isLandscape;
+  const [mobileSheet, setMobileSheet] = useState<"tool" | "properties" | null>(null);
+  const [mobileTimelineCollapsed, setMobileTimelineCollapsed] = useState(false);
+
+  useEffect(() => {
+    if (vp.isLaptop || vp.isDesktop) {
+      setMobileSheet(null);
+    }
+  }, [vp.isDesktop, vp.isLaptop]);
 
   // Persistent resizable & collapsible workspace layout
   const [layout, setLayout] = useState<WorkspaceLayout>(() => loadWorkspaceLayout());
@@ -184,6 +200,16 @@ export default function App() {
   const currentTimeRef = useRef<number>(0);
   const [currentTimeDisplay, setCurrentTimeDisplay] = useState<number>(0);
   const [isPlaying, setIsPlaying] = useState(false);
+  const [bypassEffects, setBypassEffects] = useState(false);
+  const [bypassFilters, setBypassFilters] = useState(false);
+  const [copiedFilter, setCopiedFilter] = useState<FilterSettings | null>(() => {
+    try {
+      const raw = localStorage.getItem("editly_copied_filter_v1");
+      return raw ? (JSON.parse(raw) as FilterSettings) : null;
+    } catch {
+      return null;
+    }
+  });
   const playStartWallRef = useRef<number>(0);
   const playStartTimelineRef = useRef<number>(0);
 
@@ -244,8 +270,9 @@ export default function App() {
         ...c,
         transform: { ...c.transform },
         crop: { ...c.crop },
-        filters: { ...c.filters },
+        filters: cloneFilters(c.filters),
         transition: { ...c.transition },
+        effects: c.effects?.map((ef) => ({ ...ef })),
         text: c.text ? { ...c.text } : undefined,
         sticker: c.sticker ? { ...c.sticker } : undefined,
         audioEffects: c.audioEffects ? { ...c.audioEffects } : undefined,
@@ -626,7 +653,8 @@ export default function App() {
       label?: string,
       preferredTrackId?: string,
       explicitStart?: number,
-      emoji?: string
+      emoji?: string,
+      assetId?: string
     ) => {
       const target = findTargetTrackForClip(tracks, "sticker", preferredTrackId);
       if (!target) {
@@ -635,7 +663,7 @@ export default function App() {
       }
       pushHistory();
       const start = explicitStart !== undefined ? explicitStart : currentTimeRef.current;
-      const newClip = createStickerClip(target.id, start, kind, name, color, label, 4, emoji);
+      const newClip = createStickerClip(target.id, start, kind, name, color, label, 4, emoji, assetId);
       setClips((prev) => [...prev, newClip]);
       setSelectedClipId(newClip.id);
       setPreviewAsset(null);
@@ -670,6 +698,20 @@ export default function App() {
       setSaveStatus("unsaved");
     },
     []
+  );
+
+  const handleCopyFilter = useCallback(
+    (filters: FilterSettings) => {
+      const cloned = cloneFilters(filters);
+      setCopiedFilter(cloned);
+      try {
+        localStorage.setItem("editly_copied_filter_v1", JSON.stringify(cloned));
+      } catch {
+        // ignore storage quota errors
+      }
+      showToast(`Copied color grade (${cloned.presetName || "Custom"}).`);
+    },
+    [showToast]
   );
 
   const handleUpdateMultipleClips = useCallback(
@@ -1263,22 +1305,231 @@ export default function App() {
     [mediaAssets]
   );
 
+  const renderToolPanelContent = (closeOnQuickInsert: boolean) => (
+    <>
+      {activeTab === "media" && (
+        <MediaPanel
+          mediaAssets={mediaAssets}
+          importing={importing}
+          importError={importError}
+          onClearError={() => setImportError(null)}
+          onImportFiles={handleImportFiles}
+          onCreateColorCard={handleCreateColorCard}
+          onAddToTimeline={(asset) => {
+            handleAddMediaToTimeline(asset);
+            if (closeOnQuickInsert) setMobileSheet(null);
+          }}
+          onRemoveAsset={handleRemoveAsset}
+          onPreviewAsset={(asset) => {
+            setIsPlaying(false);
+            setPreviewAsset(asset);
+            if (closeOnQuickInsert) setMobileSheet(null);
+          }}
+        />
+      )}
+      {activeTab === "audio" && (
+        <AudioPanel
+          audioAssets={audioAssets}
+          selectedClip={selectedClip}
+          onImportFiles={handleImportFiles}
+          onAddToTimeline={(asset) => {
+            handleAddMediaToTimeline(asset);
+            if (closeOnQuickInsert) setMobileSheet(null);
+          }}
+          onUpdateClip={handleUpdateClip}
+        />
+      )}
+      {activeTab === "text" && (
+        <TextPanel
+          selectedClip={selectedClip}
+          onAddTextPreset={(style) => {
+            handleAddTextPreset(style);
+            if (closeOnQuickInsert) setMobileSheet(null);
+          }}
+          onUpdateClip={handleUpdateClip}
+          onDuplicateSelected={handleDuplicateSelected}
+          onDeleteSelected={handleDeleteSelected}
+        />
+      )}
+      {activeTab === "stickers" && (
+        <StickersPanel
+          onAddSticker={(kind, name, color, label, emoji, assetId) => {
+            handleAddSticker(kind, name, color, label, undefined, undefined, emoji, assetId);
+            if (closeOnQuickInsert) setMobileSheet(null);
+          }}
+        />
+      )}
+      {activeTab === "effects" && (
+        <EffectsPanel
+          selectedClip={selectedClip}
+          onUpdateClip={handleUpdateClip}
+          onPushHistory={pushHistory}
+          currentTime={currentTimeDisplay}
+          bypassEffects={bypassEffects}
+          onToggleBypassEffects={() => setBypassEffects((b) => !b)}
+        />
+      )}
+      {activeTab === "transitions" && (
+        <TransitionsPanel
+          selectedClip={selectedClip}
+          clips={clips}
+          onUpdateClip={handleUpdateClip}
+          onPreviewTransition={handlePreviewTransition}
+        />
+      )}
+      {activeTab === "filters" && (
+        <FiltersPanel
+          selectedClip={selectedClip}
+          onUpdateClip={handleUpdateClip}
+          onPushHistory={pushHistory}
+          bypassFilters={bypassFilters}
+          onToggleBypassFilters={() => setBypassFilters((b) => !b)}
+          onSetBypassFilters={setBypassFilters}
+          copiedFilter={copiedFilter}
+          onCopyFilter={handleCopyFilter}
+        />
+      )}
+      {activeTab === "animations" && (
+        <AnimationsPanel selectedClip={selectedClip} onUpdateClip={handleUpdateClip} />
+      )}
+      {activeTab === "layers" && (
+        <LayersPanel
+          clips={clips}
+          tracks={tracks}
+          selectedClipIds={selectedClipIds}
+          onSelectClip={handleSelectClip}
+          onUpdateClip={handleUpdateClip}
+          onPushHistory={pushHistory}
+          onDuplicateClip={handleDuplicateClip}
+          onDeleteClip={handleDeleteClip}
+          onReorderLayer={handleReorderLayer}
+          onApplyOrder={handleApplyVisualOrder}
+          onGroupSelected={handleGroupSelected}
+          onUngroupSelected={handleUngroupSelected}
+          onContextMenuClip={(e, clipId) =>
+            setContextMenu({ x: e.clientX, y: e.clientY, clipId })
+          }
+        />
+      )}
+    </>
+  );
+
+  const renderInspectorPanel = (variant: "sidebar" | "sheet") => (
+    <InspectorPanel
+      selectedClip={selectedClip}
+      selectedClips={selectedClips}
+      mediaAssets={mediaAssets}
+      aspectRatio={aspectRatio}
+      fps={fps}
+      projectDuration={duration}
+      clipCount={clips.length}
+      trackCount={tracks.length}
+      currentTime={currentTimeDisplay}
+      onSeek={handleSeek}
+      onFreezeFrame={handleFreezeFrame}
+      onChangeAspectRatio={(ratio) => {
+        pushHistory();
+        setAspectRatio(ratio);
+      }}
+      onChangeFps={(nextFps) => {
+        pushHistory();
+        setFps(nextFps);
+      }}
+      onUpdateClip={handleUpdateClip}
+      onRenameClip={handleRenameClip}
+      onGroupSelected={handleGroupSelected}
+      onUngroupSelected={handleUngroupSelected}
+      onAlignSelected={handleAlignSelected}
+      onSplitSelected={handleSplitAtPlayhead}
+      onDuplicateSelected={handleDuplicateSelected}
+      onDeleteSelected={handleDeleteSelected}
+      onCollapse={() => {
+        if (variant === "sheet") {
+          setMobileSheet(null);
+        } else {
+          updateLayout({ inspectorCollapsed: true });
+        }
+      }}
+      onPushHistory={pushHistory}
+      copiedFilter={copiedFilter}
+      onCopyFilter={handleCopyFilter}
+      variant={variant}
+    />
+  );
+
+  const effectiveTabletSidebarWidth = vp.isTablet
+    ? layout.sidebarCollapsed
+      ? WORKSPACE_LIMITS.collapsedRailWidth
+      : 56
+    : layout.sidebarCollapsed
+      ? WORKSPACE_LIMITS.collapsedRailWidth
+      : layout.sidebarWidth;
+
+  const effectiveTabletMediaWidth = vp.isTablet
+    ? Math.min(layout.mediaPanelWidth, isPortraitTablet ? 248 : 236)
+    : layout.mediaPanelWidth;
+
+  const effectiveTabletInspectorWidth = vp.isTablet
+    ? Math.min(layout.inspectorWidth, 232)
+    : layout.inspectorWidth;
+
+  const effectiveDesktopTimelineHeight = vp.isTablet
+    ? layout.timelineCollapsed
+      ? WORKSPACE_LIMITS.collapsedTimelineHeight
+      : Math.min(layout.timelineHeight, 196)
+    : layout.timelineCollapsed
+      ? WORKSPACE_LIMITS.collapsedTimelineHeight
+      : layout.timelineHeight;
+
+  const mobileTimelineHeight = mobileTimelineCollapsed
+    ? 40
+    : vp.height < 520
+      ? 124
+      : 168;
+
   return (
-    <div className="h-screen w-screen flex flex-col bg-[#0E0F12] text-[#F1F3F5] overflow-hidden">
+    <div className="h-[100dvh] w-full flex flex-col bg-[#0E0F12] text-[#F1F3F5] overflow-hidden">
       <TopBar
         projectName={projectName}
+        aspectRatio={aspectRatio}
+        canUndo={past.length > 0}
+        canRedo={future.length > 0}
+        saving={saveStatus === "saving"}
+        lastSavedAt={lastSavedAt}
+        viewportTier={vp.tier}
+        mobileBackTitle={
+          mobileSheet
+            ? "Close panel"
+            : editingTextClipId
+              ? "Done editing text"
+              : selectedClipIds.length > 0
+                ? "Clear selection"
+                : "Projects & Settings"
+        }
+        onMobileBack={() => {
+          if (mobileSheet) {
+            setMobileSheet(null);
+          } else if (editingTextClipId) {
+            setEditingTextClipId(null);
+          } else if (selectedClipIds.length > 0) {
+            setSelectedClipIds([]);
+          } else {
+            refreshRecentProjects();
+            setShowSettings(true);
+          }
+        }}
         onRenameProject={(name) => {
           setProjectName(name);
           setSaveStatus("unsaved");
         }}
+        onChangeAspectRatio={(ratio) => {
+          pushHistory();
+          setAspectRatio(ratio);
+        }}
         onNewProject={handleNewProject}
         onUndo={handleUndo}
         onRedo={handleRedo}
-        canUndo={past.length > 0}
-        canRedo={future.length > 0}
         onSaveProject={() => saveCurrentProject(false)}
-        saveStatus={saveStatus}
-        lastSavedAt={lastSavedAt}
         onOpenExport={() => setShowExport(true)}
         onOpenSettings={() => {
           refreshRecentProjects();
@@ -1287,420 +1538,496 @@ export default function App() {
         onResetWorkspace={() => setShowResetConfirm(true)}
       />
 
-      {/* Main Middle Workspace */}
-      <div className="flex-1 min-h-0 flex overflow-hidden">
-        {/* 1. Resizable & Collapsible Left Sidebar */}
-        <div
-          ref={sidebarContainerRef}
-          style={{
-            width: layout.sidebarCollapsed
-              ? WORKSPACE_LIMITS.collapsedRailWidth
-              : layout.sidebarWidth,
-          }}
-          className={`shrink-0 h-full overflow-hidden ${
-            layout.sidebarCollapsed ? "border-r border-[#232732]" : ""
-          }`}
-        >
-          <SidebarNav
-            activeTab={activeTab}
-            onSelectTab={setActiveTab}
-            width={layout.sidebarWidth}
-            collapsed={layout.sidebarCollapsed}
-            onToggleCollapse={() =>
-              updateLayout({ sidebarCollapsed: !layout.sidebarCollapsed })
-            }
-            mediaPanelCollapsed={layout.mediaPanelCollapsed}
-            onExpandMediaPanel={() => updateLayout({ mediaPanelCollapsed: false })}
-          />
-        </div>
-
-        {/* Resize Handle: Sidebar ↔ Media Library */}
-        {!layout.sidebarCollapsed && (
-          <ResizeHandle
-            orientation="vertical"
-            ariaLabel="Resize left sidebar"
-            onDragStart={() => liveLayoutRef.current.sidebarWidth}
-            onDragDelta={(startW, delta) => {
-              const nextW = clamp(
-                startW + delta,
-                WORKSPACE_LIMITS.sidebar.min,
-                WORKSPACE_LIMITS.sidebar.max
-              );
-              const clamped = clampLayoutToViewport(
-                { ...liveLayoutRef.current, sidebarWidth: nextW },
-                window.innerWidth,
-                window.innerHeight
-              );
-              liveLayoutRef.current = clamped;
-              if (sidebarContainerRef.current) {
-                sidebarContainerRef.current.style.width = `${clamped.sidebarWidth}px`;
-              }
-            }}
-            onDragEnd={() => commitLayout(liveLayoutRef.current)}
-            onDoubleClick={() => updateLayout({ sidebarWidth: WORKSPACE_LIMITS.sidebar.default })}
-          />
-        )}
-
-        {/* 2. Resizable & Collapsible Media Library / Left Tool Drawer */}
-        {layout.mediaPanelCollapsed ? (
-          <div className="w-7 h-full shrink-0 bg-[#14161B] border-r border-[#232732] flex flex-col items-center py-2">
-            <button
-              onClick={() => updateLayout({ mediaPanelCollapsed: false })}
-              title={`Expand ${PANEL_LABELS[activeTab]}`}
-              aria-label={`Expand ${PANEL_LABELS[activeTab]}`}
-              className="w-5 h-7 rounded flex items-center justify-center text-[#8B93A5] hover:text-white hover:bg-[#1E222B] transition-colors cursor-pointer"
-            >
-              <PanelLeftOpen className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        ) : (
-          <div
-            ref={mediaContainerRef}
-            style={{ width: layout.mediaPanelWidth }}
-            className="shrink-0 h-full bg-[#14161B] flex flex-col min-h-0 overflow-hidden"
-          >
-            {/* Compact dock header with real collapse affordance */}
-            <div className="h-7 shrink-0 px-2.5 bg-[#121419] border-b border-[#232732] flex items-center justify-between gap-2">
-              <span className="text-[11px] font-medium text-[#9AA3B5] truncate">
-                {PANEL_LABELS[activeTab]}
-              </span>
-              <button
-                onClick={() => updateLayout({ mediaPanelCollapsed: true })}
-                title={`Collapse ${PANEL_LABELS[activeTab]}`}
-                aria-label={`Collapse ${PANEL_LABELS[activeTab]}`}
-                className="w-5 h-5 rounded flex items-center justify-center text-[#7D8597] hover:text-white hover:bg-[#1E222B] transition-colors cursor-pointer shrink-0"
-              >
-                <PanelLeftClose className="w-3.5 h-3.5" />
-              </button>
-            </div>
-            <aside className="flex-1 min-h-0 min-w-0 flex flex-col overflow-hidden">
-          {activeTab === "media" && (
-            <MediaPanel
-              mediaAssets={mediaAssets}
-              importing={importing}
-              importError={importError}
-              onClearError={() => setImportError(null)}
-              onImportFiles={handleImportFiles}
-              onCreateColorCard={handleCreateColorCard}
-              onAddToTimeline={(asset) => handleAddMediaToTimeline(asset)}
-              onRemoveAsset={handleRemoveAsset}
-              onPreviewAsset={(asset) => {
-                setIsPlaying(false);
-                setPreviewAsset(asset);
-              }}
-            />
-          )}
-          {activeTab === "audio" && (
-            <AudioPanel
-              audioAssets={audioAssets}
-              selectedClip={selectedClip}
-              onImportFiles={handleImportFiles}
-              onAddToTimeline={(asset) => handleAddMediaToTimeline(asset)}
-              onUpdateClip={handleUpdateClip}
-            />
-          )}
-          {activeTab === "text" && (
-            <TextPanel
-              selectedClip={selectedClip}
-              onAddTextPreset={handleAddTextPreset}
-              onUpdateClip={handleUpdateClip}
-              onDuplicateSelected={handleDuplicateSelected}
-              onDeleteSelected={handleDeleteSelected}
-            />
-          )}
-          {activeTab === "stickers" && (
-            <StickersPanel
-              onAddSticker={(kind, name, color, label, emoji) =>
-                handleAddSticker(kind, name, color, label, undefined, undefined, emoji)
-              }
-            />
-          )}
-          {activeTab === "effects" && (
-            <EffectsPanel selectedClip={selectedClip} onUpdateClip={handleUpdateClip} />
-          )}
-          {activeTab === "transitions" && (
-            <TransitionsPanel
-              selectedClip={selectedClip}
-              clips={clips}
-              onUpdateClip={handleUpdateClip}
-              onPreviewTransition={handlePreviewTransition}
-            />
-          )}
-          {activeTab === "filters" && (
-            <FiltersPanel selectedClip={selectedClip} onUpdateClip={handleUpdateClip} />
-          )}
-          {activeTab === "animations" && (
-            <AnimationsPanel selectedClip={selectedClip} onUpdateClip={handleUpdateClip} />
-          )}
-          {activeTab === "layers" && (
-            <LayersPanel
-              clips={clips}
+      {vp.isMobile ? (
+        /* Dedicated Touch-First Mobile Workspace (320px–767px) */
+        <>
+          <div className="flex-1 min-h-[150px] flex flex-col overflow-hidden">
+            <PreviewMonitor
               tracks={tracks}
-              selectedClipIds={selectedClipIds}
-              onSelectClip={handleSelectClip}
-              onUpdateClip={handleUpdateClip}
-              onPushHistory={pushHistory}
-              onDuplicateClip={handleDuplicateClip}
-              onDeleteClip={handleDeleteClip}
-              onReorderLayer={handleReorderLayer}
-              onApplyOrder={handleApplyVisualOrder}
-              onGroupSelected={handleGroupSelected}
-              onUngroupSelected={handleUngroupSelected}
-              onContextMenuClip={(e, clipId) =>
-                setContextMenu({ x: e.clientX, y: e.clientY, clipId })
-              }
-            />
-          )}
-            </aside>
-          </div>
-        )}
-
-        {/* Resize Handle: Media Library ↔ Video Preview */}
-        {!layout.mediaPanelCollapsed && (
-          <ResizeHandle
-            orientation="vertical"
-            ariaLabel="Resize media library panel"
-            onDragStart={() => liveLayoutRef.current.mediaPanelWidth}
-            onDragDelta={(startW, delta) => {
-              const nextW = clamp(
-                startW + delta,
-                WORKSPACE_LIMITS.mediaPanel.min,
-                WORKSPACE_LIMITS.mediaPanel.max
-              );
-              const clamped = clampLayoutToViewport(
-                { ...liveLayoutRef.current, mediaPanelWidth: nextW },
-                window.innerWidth,
-                window.innerHeight
-              );
-              liveLayoutRef.current = clamped;
-              if (mediaContainerRef.current) {
-                mediaContainerRef.current.style.width = `${clamped.mediaPanelWidth}px`;
-              }
-            }}
-            onDragEnd={() => commitLayout(liveLayoutRef.current)}
-            onDoubleClick={() =>
-              updateLayout({ mediaPanelWidth: WORKSPACE_LIMITS.mediaPanel.default })
-            }
-          />
-        )}
-
-        {/* 3. Central video preview monitor (fluidly fits remaining space) */}
-        <PreviewMonitor
-          tracks={tracks}
-          clips={clips}
-          mediaAssets={mediaAssets}
-          aspectRatio={aspectRatio}
-          fps={fps}
-          duration={duration}
-          currentTimeRef={currentTimeRef}
-          currentTimeDisplay={currentTimeDisplay}
-          isPlaying={isPlaying}
-          selectedClipId={selectedClipId}
-          selectedClipIds={selectedClipIds}
-          editingTextClipId={editingTextClipId}
-          onChangeEditingTextClipId={setEditingTextClipId}
-          onSelectClip={handleSelectClip}
-          onUpdateClip={handleUpdateClip}
-          onUpdateMultipleClips={handleUpdateMultipleClips}
-          onPushHistory={pushHistory}
-          onTogglePlay={handleTogglePlay}
-          onSeek={handleSeek}
-          onChangeAspectRatio={(ratio) => {
-            pushHistory();
-            setAspectRatio(ratio);
-          }}
-          onOpenSidebarTab={(tab) => {
-            setActiveTab(tab);
-            if (layout.mediaPanelCollapsed) {
-              updateLayout({ mediaPanelCollapsed: false });
-            }
-          }}
-          onReplaceMedia={handleReplaceMedia}
-          onSplitAtPlayhead={handleSplitAtPlayhead}
-          onDuplicateSelected={handleDuplicateSelected}
-          onDeleteSelected={handleDeleteSelected}
-          onReorderLayer={handleReorderLayer}
-          onGroupSelected={handleGroupSelected}
-          onUngroupSelected={handleUngroupSelected}
-          onAlignSelected={handleAlignSelected}
-          onContextMenuClip={(e, clipId) =>
-            setContextMenu({ x: e.clientX, y: e.clientY, clipId })
-          }
-          previewAsset={previewAsset}
-          onClosePreviewAsset={() => setPreviewAsset(null)}
-        />
-
-        {/* Resize Handle: Video Preview ↔ Properties Inspector */}
-        {!layout.inspectorCollapsed && (
-          <ResizeHandle
-            orientation="vertical"
-            ariaLabel="Resize properties inspector"
-            onDragStart={() => liveLayoutRef.current.inspectorWidth}
-            onDragDelta={(startW, delta) => {
-              const nextW = clamp(
-                startW - delta,
-                WORKSPACE_LIMITS.inspector.min,
-                WORKSPACE_LIMITS.inspector.max
-              );
-              const clamped = clampLayoutToViewport(
-                { ...liveLayoutRef.current, inspectorWidth: nextW },
-                window.innerWidth,
-                window.innerHeight
-              );
-              liveLayoutRef.current = clamped;
-              if (inspectorContainerRef.current) {
-                inspectorContainerRef.current.style.width = `${clamped.inspectorWidth}px`;
-              }
-            }}
-            onDragEnd={() => commitLayout(liveLayoutRef.current)}
-            onDoubleClick={() =>
-              updateLayout({ inspectorWidth: WORKSPACE_LIMITS.inspector.default })
-            }
-          />
-        )}
-
-        {/* 4. Resizable & Collapsible Right Properties Inspector */}
-        {layout.inspectorCollapsed ? (
-          <div className="w-7 h-full shrink-0 bg-[#14161B] border-l border-[#232732] flex flex-col items-center py-2">
-            <button
-              onClick={() => updateLayout({ inspectorCollapsed: false })}
-              title="Expand properties inspector"
-              aria-label="Expand properties inspector"
-              className="w-5 h-7 rounded flex items-center justify-center text-[#8B93A5] hover:text-white hover:bg-[#1E222B] transition-colors cursor-pointer"
-            >
-              <PanelRightOpen className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        ) : (
-          <div
-            ref={inspectorContainerRef}
-            style={{ width: layout.inspectorWidth }}
-            className="shrink-0 h-full overflow-hidden flex flex-col"
-          >
-            <InspectorPanel
-              selectedClip={selectedClip}
-              selectedClips={selectedClips}
+              clips={clips}
               mediaAssets={mediaAssets}
               aspectRatio={aspectRatio}
               fps={fps}
-              projectDuration={duration}
-              clipCount={clips.length}
-              trackCount={tracks.length}
-              currentTime={currentTimeDisplay}
+              duration={duration}
+              currentTimeRef={currentTimeRef}
+              currentTimeDisplay={currentTimeDisplay}
+              isPlaying={isPlaying}
+              selectedClipId={selectedClipId}
+              selectedClipIds={selectedClipIds}
+              editingTextClipId={editingTextClipId}
+              onChangeEditingTextClipId={setEditingTextClipId}
+              onSelectClip={handleSelectClip}
+              onUpdateClip={handleUpdateClip}
+              onUpdateMultipleClips={handleUpdateMultipleClips}
+              onPushHistory={pushHistory}
+              onTogglePlay={handleTogglePlay}
               onSeek={handleSeek}
-              onFreezeFrame={handleFreezeFrame}
               onChangeAspectRatio={(ratio) => {
                 pushHistory();
                 setAspectRatio(ratio);
               }}
-              onChangeFps={(nextFps) => {
-                pushHistory();
-                setFps(nextFps);
+              onOpenSidebarTab={(tab) => {
+                setActiveTab(tab);
+                setMobileSheet("tool");
               }}
-              onUpdateClip={handleUpdateClip}
-              onRenameClip={handleRenameClip}
+              onReplaceMedia={handleReplaceMedia}
+              onSplitAtPlayhead={handleSplitAtPlayhead}
+              onDuplicateSelected={handleDuplicateSelected}
+              onDeleteSelected={handleDeleteSelected}
+              onReorderLayer={handleReorderLayer}
               onGroupSelected={handleGroupSelected}
               onUngroupSelected={handleUngroupSelected}
               onAlignSelected={handleAlignSelected}
-              onSplitSelected={handleSplitAtPlayhead}
-              onDuplicateSelected={handleDuplicateSelected}
-              onDeleteSelected={handleDeleteSelected}
-              onCollapse={() => updateLayout({ inspectorCollapsed: true })}
+              onContextMenuClip={(e, clipId) =>
+                setContextMenu({ x: e.clientX, y: e.clientY, clipId })
+              }
+              previewAsset={previewAsset}
+              onClosePreviewAsset={() => setPreviewAsset(null)}
+              bypassEffects={bypassEffects}
+              onToggleBypassEffects={() => setBypassEffects((b) => !b)}
+              bypassFilters={bypassFilters}
+              onToggleBypassFilters={() => setBypassFilters((b) => !b)}
+              viewportTier={vp.tier}
+              isCoarsePointer={vp.isCoarsePointer}
+              onOpenMobileProperties={() => setMobileSheet("properties")}
             />
           </div>
-        )}
-      </div>
 
-      {/* Resize Handle: Main Workspace ↔ Bottom Timeline */}
-      {!layout.timelineCollapsed && (
-        <ResizeHandle
-          orientation="horizontal"
-          ariaLabel="Resize timeline height"
-          onDragStart={() => liveLayoutRef.current.timelineHeight}
-          onDragDelta={(startH, delta) => {
-            const maxTimelineH = Math.max(
-              WORKSPACE_LIMITS.timeline.min,
-              Math.min(
-                WORKSPACE_LIMITS.timeline.max,
-                window.innerHeight -
-                  WORKSPACE_LIMITS.topBarHeight -
-                  WORKSPACE_LIMITS.minPreviewHeight
-              )
-            );
-            const nextH = clamp(startH - delta, WORKSPACE_LIMITS.timeline.min, maxTimelineH);
-            const clamped = clampLayoutToViewport(
-              { ...liveLayoutRef.current, timelineHeight: nextH },
-              window.innerWidth,
-              window.innerHeight
-            );
-            liveLayoutRef.current = clamped;
-            if (timelineContainerRef.current) {
-              timelineContainerRef.current.style.height = `${clamped.timelineHeight}px`;
-            }
-          }}
-          onDragEnd={() => commitLayout(liveLayoutRef.current)}
-          onDoubleClick={() =>
-            updateLayout({ timelineHeight: WORKSPACE_LIMITS.timeline.default })
-          }
-        />
+          <div
+            style={{ height: mobileTimelineHeight }}
+            className={`shrink-0 w-full overflow-hidden ${
+              mobileTimelineCollapsed ? "border-t border-[#232732]" : ""
+            }`}
+          >
+            <TimelinePanel
+              tracks={tracks}
+              clips={clips}
+              mediaAssets={mediaAssets}
+              selectedClipId={selectedClipId}
+              selectedClipIds={selectedClipIds}
+              currentTime={currentTimeDisplay}
+              duration={duration}
+              snapEnabled={settings.snapEnabled}
+              onToggleSnap={() => handleUpdateSettings({ snapEnabled: !settings.snapEnabled })}
+              onSeek={handleSeek}
+              onSelectClip={handleSelectClip}
+              onContextMenuClip={(e, clipId) =>
+                setContextMenu({ x: e.clientX, y: e.clientY, clipId })
+              }
+              onSplitAtPlayhead={handleSplitAtPlayhead}
+              onDuplicateSelected={handleDuplicateSelected}
+              onDeleteSelected={handleDeleteSelected}
+              onAddTrack={handleAddTrack}
+              onUpdateTrack={handleUpdateTrack}
+              onMoveOrResizeClip={handleMoveOrResizeClip}
+              onUpdateClip={handleUpdateClip}
+              onPushHistory={pushHistory}
+              onDropMediaAt={(mediaId, trackId, time) => {
+                const asset = mediaAssets.find((a) => a.id === mediaId);
+                if (asset) handleAddMediaToTimeline(asset, trackId, time);
+              }}
+              onDropStickerAt={(def, trackId, time) => {
+                handleAddSticker(
+                  def.kind,
+                  def.name,
+                  def.defaultColor,
+                  def.defaultLabel,
+                  trackId,
+                  time,
+                  def.emoji,
+                  def.assetId
+                );
+              }}
+              collapsed={mobileTimelineCollapsed}
+              onToggleCollapse={() => setMobileTimelineCollapsed((c) => !c)}
+              onOpenEffectsTab={() => {
+                setActiveTab("effects");
+                setMobileSheet("tool");
+              }}
+              viewportTier={vp.tier}
+              isCoarsePointer={vp.isCoarsePointer}
+              onOpenProperties={() => setMobileSheet("properties")}
+            />
+          </div>
+
+          <SidebarNav
+            activeTab={activeTab}
+            variant="bottom"
+            hasOpenMobileSheet={mobileSheet === "tool"}
+            onSelectTab={(tab) => {
+              if (mobileSheet === "tool" && activeTab === tab) {
+                setMobileSheet(null);
+              } else {
+                setActiveTab(tab);
+                setMobileSheet("tool");
+              }
+            }}
+          />
+        </>
+      ) : (
+        /* Tablet (768–1023px), Laptop (1024–1439px) & Desktop (>=1440px) Studio Workspace */
+        <>
+          <div className="flex-1 min-h-0 flex overflow-hidden">
+            {/* 1. Resizable & Collapsible Left Sidebar */}
+            <div
+              ref={sidebarContainerRef}
+              style={{ width: effectiveTabletSidebarWidth }}
+              className={`shrink-0 h-full overflow-hidden ${
+                layout.sidebarCollapsed ? "border-r border-[#232732]" : ""
+              }`}
+            >
+              <SidebarNav
+                activeTab={activeTab}
+                onSelectTab={(tab) => {
+                  setActiveTab(tab);
+                  if (layout.mediaPanelCollapsed) {
+                    updateLayout({ mediaPanelCollapsed: false });
+                  }
+                }}
+                width={effectiveTabletSidebarWidth}
+                collapsed={layout.sidebarCollapsed}
+                onToggleCollapse={() =>
+                  updateLayout({ sidebarCollapsed: !layout.sidebarCollapsed })
+                }
+              />
+            </div>
+
+            {/* Resize Handle: Sidebar ↔ Media Library (Laptop/Desktop) */}
+            {!layout.sidebarCollapsed && !vp.isTablet && (
+              <ResizeHandle
+                orientation="vertical"
+                ariaLabel="Resize left sidebar"
+                onDragStart={() => liveLayoutRef.current.sidebarWidth}
+                onDragDelta={(startW, delta) => {
+                  const nextW = clamp(
+                    startW + delta,
+                    WORKSPACE_LIMITS.sidebar.min,
+                    WORKSPACE_LIMITS.sidebar.max
+                  );
+                  const clamped = clampLayoutToViewport(
+                    { ...liveLayoutRef.current, sidebarWidth: nextW },
+                    window.innerWidth,
+                    window.innerHeight
+                  );
+                  liveLayoutRef.current = clamped;
+                  if (sidebarContainerRef.current) {
+                    sidebarContainerRef.current.style.width = `${clamped.sidebarWidth}px`;
+                  }
+                }}
+                onDragEnd={() => commitLayout(liveLayoutRef.current)}
+                onDoubleClick={() => updateLayout({ sidebarWidth: WORKSPACE_LIMITS.sidebar.default })}
+              />
+            )}
+
+            {/* 2. Resizable & Collapsible Media Library / Left Tool Drawer */}
+            {layout.mediaPanelCollapsed ? (
+              <div className="w-7 h-full shrink-0 bg-[#14161B] border-r border-[#232732] flex flex-col items-center py-2">
+                <button
+                  onClick={() => updateLayout({ mediaPanelCollapsed: false })}
+                  title={`Expand ${PANEL_LABELS[activeTab]}`}
+                  aria-label={`Expand ${PANEL_LABELS[activeTab]}`}
+                  className="w-5 h-7 rounded flex items-center justify-center text-[#8B93A5] hover:text-white hover:bg-[#1E222B] transition-colors cursor-pointer"
+                >
+                  <PanelLeftOpen className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            ) : (
+              <div
+                ref={mediaContainerRef}
+                style={{ width: effectiveTabletMediaWidth }}
+                className="shrink-0 h-full bg-[#14161B] flex flex-col min-h-0 overflow-hidden"
+              >
+                <div className="h-7 shrink-0 px-2.5 bg-[#121419] border-b border-[#232732] flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-medium text-[#9AA3B5] truncate">
+                    {PANEL_LABELS[activeTab]}
+                  </span>
+                  <button
+                    onClick={() => updateLayout({ mediaPanelCollapsed: true })}
+                    title={`Collapse ${PANEL_LABELS[activeTab]}`}
+                    aria-label={`Collapse ${PANEL_LABELS[activeTab]}`}
+                    className="w-5 h-5 rounded flex items-center justify-center text-[#7D8597] hover:text-white hover:bg-[#1E222B] transition-colors cursor-pointer shrink-0"
+                  >
+                    <PanelLeftClose className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+                <aside className="flex-1 min-h-0 min-w-0 flex flex-col overflow-hidden">
+                  {renderToolPanelContent(false)}
+                </aside>
+              </div>
+            )}
+
+            {/* Resize Handle: Media Library ↔ Video Preview */}
+            {!layout.mediaPanelCollapsed && !vp.isTablet && (
+              <ResizeHandle
+                orientation="vertical"
+                ariaLabel="Resize media library panel"
+                onDragStart={() => liveLayoutRef.current.mediaPanelWidth}
+                onDragDelta={(startW, delta) => {
+                  const nextW = clamp(
+                    startW + delta,
+                    WORKSPACE_LIMITS.mediaPanel.min,
+                    WORKSPACE_LIMITS.mediaPanel.max
+                  );
+                  const clamped = clampLayoutToViewport(
+                    { ...liveLayoutRef.current, mediaPanelWidth: nextW },
+                    window.innerWidth,
+                    window.innerHeight
+                  );
+                  liveLayoutRef.current = clamped;
+                  if (mediaContainerRef.current) {
+                    mediaContainerRef.current.style.width = `${clamped.mediaPanelWidth}px`;
+                  }
+                }}
+                onDragEnd={() => commitLayout(liveLayoutRef.current)}
+                onDoubleClick={() =>
+                  updateLayout({ mediaPanelWidth: WORKSPACE_LIMITS.mediaPanel.default })
+                }
+              />
+            )}
+
+            {/* 3. Central video preview monitor */}
+            <PreviewMonitor
+              tracks={tracks}
+              clips={clips}
+              mediaAssets={mediaAssets}
+              aspectRatio={aspectRatio}
+              fps={fps}
+              duration={duration}
+              currentTimeRef={currentTimeRef}
+              currentTimeDisplay={currentTimeDisplay}
+              isPlaying={isPlaying}
+              selectedClipId={selectedClipId}
+              selectedClipIds={selectedClipIds}
+              editingTextClipId={editingTextClipId}
+              onChangeEditingTextClipId={setEditingTextClipId}
+              onSelectClip={handleSelectClip}
+              onUpdateClip={handleUpdateClip}
+              onUpdateMultipleClips={handleUpdateMultipleClips}
+              onPushHistory={pushHistory}
+              onTogglePlay={handleTogglePlay}
+              onSeek={handleSeek}
+              onChangeAspectRatio={(ratio) => {
+                pushHistory();
+                setAspectRatio(ratio);
+              }}
+              onOpenSidebarTab={(tab) => {
+                setActiveTab(tab);
+                if (layout.mediaPanelCollapsed) {
+                  updateLayout({ mediaPanelCollapsed: false });
+                }
+              }}
+              onReplaceMedia={handleReplaceMedia}
+              onSplitAtPlayhead={handleSplitAtPlayhead}
+              onDuplicateSelected={handleDuplicateSelected}
+              onDeleteSelected={handleDeleteSelected}
+              onReorderLayer={handleReorderLayer}
+              onGroupSelected={handleGroupSelected}
+              onUngroupSelected={handleUngroupSelected}
+              onAlignSelected={handleAlignSelected}
+              onContextMenuClip={(e, clipId) =>
+                setContextMenu({ x: e.clientX, y: e.clientY, clipId })
+              }
+              previewAsset={previewAsset}
+              onClosePreviewAsset={() => setPreviewAsset(null)}
+              bypassEffects={bypassEffects}
+              onToggleBypassEffects={() => setBypassEffects((b) => !b)}
+              bypassFilters={bypassFilters}
+              onToggleBypassFilters={() => setBypassFilters((b) => !b)}
+              viewportTier={vp.tier}
+              isCoarsePointer={vp.isCoarsePointer}
+              onOpenMobileProperties={
+                isPortraitTablet ? () => setMobileSheet("properties") : undefined
+              }
+            />
+
+            {/* 4. Right Properties Inspector (docked on Landscape Tablet / Laptop / Desktop; sheet on Portrait Tablet) */}
+            {!isPortraitTablet && (
+              <>
+                {!layout.inspectorCollapsed && !vp.isTablet && (
+                  <ResizeHandle
+                    orientation="vertical"
+                    ariaLabel="Resize properties inspector"
+                    onDragStart={() => liveLayoutRef.current.inspectorWidth}
+                    onDragDelta={(startW, delta) => {
+                      const nextW = clamp(
+                        startW - delta,
+                        WORKSPACE_LIMITS.inspector.min,
+                        WORKSPACE_LIMITS.inspector.max
+                      );
+                      const clamped = clampLayoutToViewport(
+                        { ...liveLayoutRef.current, inspectorWidth: nextW },
+                        window.innerWidth,
+                        window.innerHeight
+                      );
+                      liveLayoutRef.current = clamped;
+                      if (inspectorContainerRef.current) {
+                        inspectorContainerRef.current.style.width = `${clamped.inspectorWidth}px`;
+                      }
+                    }}
+                    onDragEnd={() => commitLayout(liveLayoutRef.current)}
+                    onDoubleClick={() =>
+                      updateLayout({ inspectorWidth: WORKSPACE_LIMITS.inspector.default })
+                    }
+                  />
+                )}
+
+                {layout.inspectorCollapsed ? (
+                  <div className="w-7 h-full shrink-0 bg-[#14161B] border-l border-[#232732] flex flex-col items-center py-2">
+                    <button
+                      onClick={() => updateLayout({ inspectorCollapsed: false })}
+                      title="Expand properties inspector"
+                      aria-label="Expand properties inspector"
+                      className="w-5 h-7 rounded flex items-center justify-center text-[#8B93A5] hover:text-white hover:bg-[#1E222B] transition-colors cursor-pointer"
+                    >
+                      <PanelRightOpen className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ) : (
+                  <div
+                    ref={inspectorContainerRef}
+                    style={{ width: effectiveTabletInspectorWidth }}
+                    className="shrink-0 h-full overflow-hidden flex flex-col"
+                  >
+                    {renderInspectorPanel("sidebar")}
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+
+          {/* Resize Handle: Main Workspace ↔ Bottom Timeline */}
+          {!layout.timelineCollapsed && !vp.isTablet && (
+            <ResizeHandle
+              orientation="horizontal"
+              ariaLabel="Resize timeline height"
+              onDragStart={() => liveLayoutRef.current.timelineHeight}
+              onDragDelta={(startH, delta) => {
+                const maxTimelineH = Math.max(
+                  WORKSPACE_LIMITS.timeline.min,
+                  Math.min(
+                    WORKSPACE_LIMITS.timeline.max,
+                    window.innerHeight -
+                      WORKSPACE_LIMITS.topBarHeight -
+                      WORKSPACE_LIMITS.minPreviewHeight
+                  )
+                );
+                const nextH = clamp(startH - delta, WORKSPACE_LIMITS.timeline.min, maxTimelineH);
+                const clamped = clampLayoutToViewport(
+                  { ...liveLayoutRef.current, timelineHeight: nextH },
+                  window.innerWidth,
+                  window.innerHeight
+                );
+                liveLayoutRef.current = clamped;
+                if (timelineContainerRef.current) {
+                  timelineContainerRef.current.style.height = `${clamped.timelineHeight}px`;
+                }
+              }}
+              onDragEnd={() => commitLayout(liveLayoutRef.current)}
+              onDoubleClick={() =>
+                updateLayout({ timelineHeight: WORKSPACE_LIMITS.timeline.default })
+              }
+            />
+          )}
+
+          {/* 5. Resizable & Collapsible Bottom multitrack timeline */}
+          <div
+            ref={timelineContainerRef}
+            style={{ height: effectiveDesktopTimelineHeight }}
+            className={`shrink-0 w-full overflow-hidden ${
+              layout.timelineCollapsed ? "border-t border-[#232732]" : ""
+            }`}
+          >
+            <TimelinePanel
+              tracks={tracks}
+              clips={clips}
+              mediaAssets={mediaAssets}
+              selectedClipId={selectedClipId}
+              selectedClipIds={selectedClipIds}
+              currentTime={currentTimeDisplay}
+              duration={duration}
+              snapEnabled={settings.snapEnabled}
+              onToggleSnap={() => handleUpdateSettings({ snapEnabled: !settings.snapEnabled })}
+              onSeek={handleSeek}
+              onSelectClip={handleSelectClip}
+              onContextMenuClip={(e, clipId) =>
+                setContextMenu({ x: e.clientX, y: e.clientY, clipId })
+              }
+              onSplitAtPlayhead={handleSplitAtPlayhead}
+              onDuplicateSelected={handleDuplicateSelected}
+              onDeleteSelected={handleDeleteSelected}
+              onAddTrack={handleAddTrack}
+              onUpdateTrack={handleUpdateTrack}
+              onMoveOrResizeClip={handleMoveOrResizeClip}
+              onUpdateClip={handleUpdateClip}
+              onPushHistory={pushHistory}
+              onDropMediaAt={(mediaId, trackId, time) => {
+                const asset = mediaAssets.find((a) => a.id === mediaId);
+                if (asset) handleAddMediaToTimeline(asset, trackId, time);
+              }}
+              onDropStickerAt={(def, trackId, time) => {
+                handleAddSticker(
+                  def.kind,
+                  def.name,
+                  def.defaultColor,
+                  def.defaultLabel,
+                  trackId,
+                  time,
+                  def.emoji,
+                  def.assetId
+                );
+              }}
+              collapsed={layout.timelineCollapsed}
+              onToggleCollapse={() =>
+                updateLayout({ timelineCollapsed: !layout.timelineCollapsed })
+              }
+              onOpenEffectsTab={() => {
+                setActiveTab("effects");
+                if (layout.mediaPanelCollapsed) {
+                  updateLayout({ mediaPanelCollapsed: false });
+                }
+              }}
+              viewportTier={vp.tier}
+              isCoarsePointer={vp.isCoarsePointer}
+              onOpenProperties={isPortraitTablet ? () => setMobileSheet("properties") : undefined}
+            />
+          </div>
+        </>
       )}
 
-      {/* 5. Resizable & Collapsible Bottom multitrack timeline */}
-      <div
-        ref={timelineContainerRef}
-        style={{
-          height: layout.timelineCollapsed
-            ? WORKSPACE_LIMITS.collapsedTimelineHeight
-            : layout.timelineHeight,
-        }}
-        className={`shrink-0 w-full overflow-hidden ${
-          layout.timelineCollapsed ? "border-t border-[#232732]" : ""
-        }`}
-      >
-        <TimelinePanel
-          tracks={tracks}
-          clips={clips}
-          mediaAssets={mediaAssets}
-          selectedClipId={selectedClipId}
-          selectedClipIds={selectedClipIds}
-          currentTime={currentTimeDisplay}
-          duration={duration}
-          snapEnabled={settings.snapEnabled}
-          onToggleSnap={() => handleUpdateSettings({ snapEnabled: !settings.snapEnabled })}
-          onSeek={handleSeek}
-          onSelectClip={handleSelectClip}
-          onContextMenuClip={(e, clipId) =>
-            setContextMenu({ x: e.clientX, y: e.clientY, clipId })
+      {/* Slide-up Bottom Sheet for Mobile tools & Mobile/Portrait-Tablet Properties */}
+      {(vp.isMobile || isPortraitTablet) && (
+        <MobileBottomSheet
+          open={mobileSheet !== null}
+          title={
+            mobileSheet === "properties"
+              ? selectedClip
+                ? `${selectedClip.name} Properties`
+                : "Project & Clip Properties"
+              : PANEL_LABELS[activeTab]
           }
-          onSplitAtPlayhead={handleSplitAtPlayhead}
-          onDuplicateSelected={handleDuplicateSelected}
-          onDeleteSelected={handleDeleteSelected}
-          onAddTrack={handleAddTrack}
-          onUpdateTrack={handleUpdateTrack}
-          onMoveOrResizeClip={handleMoveOrResizeClip}
-          onUpdateClip={handleUpdateClip}
-          onPushHistory={pushHistory}
-          onDropMediaAt={(mediaId, trackId, time) => {
-            const asset = mediaAssets.find((a) => a.id === mediaId);
-            if (asset) handleAddMediaToTimeline(asset, trackId, time);
-          }}
-          onDropStickerAt={(def, trackId, time) => {
-            handleAddSticker(
-              def.kind,
-              def.name,
-              def.defaultColor,
-              def.defaultLabel,
-              trackId,
-              time,
-              def.emoji
-            );
-          }}
-          collapsed={layout.timelineCollapsed}
-          onToggleCollapse={() =>
-            updateLayout({ timelineCollapsed: !layout.timelineCollapsed })
+          subtitle={
+            mobileSheet === "properties"
+              ? selectedClips.length > 1
+                ? `${selectedClips.length} clips selected`
+                : selectedClip
+                  ? selectedClip.type.toUpperCase()
+                  : `${aspectRatio} • ${fps} FPS`
+              : undefined
           }
-        />
-      </div>
+          onClose={() => setMobileSheet(null)}
+          heightClassName={
+            mobileSheet === "properties"
+              ? "h-[70dvh] max-h-[84dvh]"
+              : "h-[64dvh] max-h-[82dvh]"
+          }
+        >
+          {mobileSheet === "properties"
+            ? renderInspectorPanel("sheet")
+            : mobileSheet === "tool"
+              ? renderToolPanelContent(vp.isMobile)
+              : null}
+        </MobileBottomSheet>
+      )}
 
       {/* Export Studio modal */}
       {showExport && (
@@ -1840,12 +2167,13 @@ export default function App() {
       {toast && (
         <div
           style={{
-            bottom:
-              (layout.timelineCollapsed
-                ? WORKSPACE_LIMITS.collapsedTimelineHeight
-                : layout.timelineHeight) + 14,
+            bottom: vp.isMobile
+              ? 68
+              : (layout.timelineCollapsed
+                  ? WORKSPACE_LIMITS.collapsedTimelineHeight
+                  : effectiveDesktopTimelineHeight) + 14,
           }}
-          className={`fixed left-1/2 -translate-x-1/2 z-40 px-3.5 py-2 rounded border text-xs font-medium shadow-xl pointer-events-none ${
+          className={`fixed left-1/2 -translate-x-1/2 z-50 max-w-[90vw] text-center px-3.5 py-2 rounded border text-xs font-medium shadow-xl pointer-events-none ${
             toast.tone === "error"
               ? "bg-[#311A1E] border-[#6E2C37] text-[#FECACA]"
               : "bg-[#191E28] border-[#2E3647] text-[#F1F3F5]"

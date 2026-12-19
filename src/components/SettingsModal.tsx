@@ -27,8 +27,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onClose,
 }) => {
   return (
-    <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
-      <div className="w-full max-w-lg rounded-lg bg-[#14161B] border border-[#2A2F3B] shadow-2xl overflow-hidden flex flex-col max-h-[85vh]">
+    <div className="fixed inset-0 z-50 bg-black/70 flex items-end sm:items-center justify-center p-0 sm:p-4">
+      <div className="w-full max-w-lg rounded-t-2xl sm:rounded-lg bg-[#14161B] border border-[#2A2F3B] shadow-2xl overflow-hidden flex flex-col max-h-[90dvh] pb-safe animate-sheet-up">
         <div className="px-4 py-3 border-b border-[#232732] flex items-center justify-between shrink-0">
           <div>
             <h2 className="text-sm font-semibold text-white">Projects & Settings</h2>
@@ -38,7 +38,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </div>
           <button
             onClick={onClose}
-            className="w-7 h-7 rounded flex items-center justify-center text-[#8B93A5] hover:text-white hover:bg-[#1E222B] cursor-pointer"
+            className="w-9 h-9 sm:w-7 sm:h-7 rounded-lg sm:rounded flex items-center justify-center text-[#8B93A5] hover:text-white hover:bg-[#1E222B] cursor-pointer"
             aria-label="Close settings"
           >
             <X className="w-4 h-4" />

@@ -82,7 +82,7 @@ export const CreativeCard: React.FC<CreativeCardProps> = ({
         className={`absolute top-1 right-1 w-5 h-5 rounded-full flex items-center justify-center transition-opacity cursor-pointer ${
           favorite
             ? "bg-black/75 text-[#F43F5E] opacity-100"
-            : "bg-black/60 text-[#CBD5E1] opacity-0 group-hover:opacity-100 hover:text-white"
+            : "bg-black/60 text-[#CBD5E1] opacity-90 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 hover:text-white"
         }`}
       >
         <Heart className={`w-2.5 h-2.5 ${favorite ? "fill-current" : ""}`} />

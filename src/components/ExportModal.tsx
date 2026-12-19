@@ -1,4 +1,4 @@
-import React, { useRef, useState } from "react";
+import React, { useMemo, useRef, useState } from "react";
 import { X, Download, AlertCircle, CheckCircle2, Loader2 } from "lucide-react";
 import type {
   AspectRatio,
@@ -13,6 +13,7 @@ import {
   pickSupportedMimeType,
   runProjectExport,
 } from "../engine/exportEngine";
+import { getExportCapabilityInfo } from "../engine/responsive";
 import {
   formatFileSize,
   formatTimecode,
@@ -37,9 +38,10 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   mediaAssets,
   onClose,
 }) => {
+  const capability = useMemo(() => getExportCapabilityInfo(), []);
   const [settings, setSettings] = useState<ExportSettings>({
     format: "webm",
-    resolution: "1080p",
+    resolution: capability.preferCompactResolution ? "720p" : "1080p",
     fps: 30,
   });
   const [progress, setProgress] = useState<ExportProgressState>({
@@ -49,7 +51,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   });
 
   const abortRef = useRef<AbortController | null>(null);
-  const can4k = is4KSupported();
+  const can4k = is4KSupported() && !capability.preferCompactResolution;
   const hasRecorder = Boolean(pickSupportedMimeType());
   const duration = getProjectDuration(clips);
   const dims = getResolutionDimensions(aspectRatio, settings.resolution);
@@ -112,9 +114,9 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
-      <div className="w-full max-w-md rounded-lg bg-[#14161B] border border-[#2A2F3B] shadow-2xl overflow-hidden">
-        <div className="px-4 py-3 border-b border-[#232732] flex items-center justify-between">
+    <div className="fixed inset-0 z-50 bg-black/70 flex items-end sm:items-center justify-center p-0 sm:p-4">
+      <div className="w-full max-w-md rounded-t-2xl sm:rounded-lg bg-[#14161B] border border-[#2A2F3B] shadow-2xl overflow-hidden flex flex-col max-h-[92dvh] animate-sheet-up">
+        <div className="px-4 py-3 border-b border-[#232732] flex items-center justify-between shrink-0">
           <div>
             <h2 className="text-sm font-semibold text-white">Export Studio</h2>
             <p className="text-[11px] text-[#7D8597]">
@@ -123,14 +125,14 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           </div>
           <button
             onClick={handleClose}
-            className="w-7 h-7 rounded flex items-center justify-center text-[#8B93A5] hover:text-white hover:bg-[#1E222B] cursor-pointer"
+            className="w-9 h-9 sm:w-7 sm:h-7 rounded-lg sm:rounded flex items-center justify-center text-[#8B93A5] hover:text-white hover:bg-[#1E222B] cursor-pointer"
             aria-label="Close export dialog"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="p-4 space-y-4">
+        <div className="p-4 space-y-4 overflow-y-auto flex-1 min-h-0">
           {!hasRecorder && (
             <div className="rounded border border-[#5B262E] bg-[#2A171A] p-3 text-[11px] text-[#FCA5A5] flex items-start gap-2">
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
@@ -157,7 +159,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               <button
                 disabled={isBusy}
                 onClick={() => setSettings((s) => ({ ...s, format: "webm" }))}
-                className={`p-2.5 rounded border text-left transition-colors cursor-pointer disabled:opacity-50 ${
+                className={`p-2.5 min-h-[54px] rounded border text-left transition-colors cursor-pointer disabled:opacity-50 ${
                   settings.format === "webm"
                     ? "border-[#2F80ED] bg-[#1A2538]"
                     : "border-[#252A36] bg-[#101217] hover:border-[#3A4357]"
@@ -169,7 +171,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               <button
                 disabled={isBusy}
                 onClick={() => setSettings((s) => ({ ...s, format: "mp4" }))}
-                className={`p-2.5 rounded border text-left transition-colors cursor-pointer disabled:opacity-50 ${
+                className={`p-2.5 min-h-[54px] rounded border text-left transition-colors cursor-pointer disabled:opacity-50 ${
                   settings.format === "mp4"
                     ? "border-[#2F80ED] bg-[#1A2538]"
                     : "border-[#252A36] bg-[#101217] hover:border-[#3A4357]"
@@ -199,7 +201,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                     key={res}
                     disabled={disabled}
                     onClick={() => setSettings((s) => ({ ...s, resolution: res }))}
-                    className={`h-8 rounded border text-xs font-mono font-medium transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                    className={`h-10 sm:h-8 rounded border text-xs font-mono font-medium transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
                       settings.resolution === res
                         ? "border-[#2F80ED] bg-[#1A2538] text-[#60A5FA]"
                         : "border-[#252A36] bg-[#101217] text-[#C2C7D2] hover:text-white"
@@ -210,6 +212,11 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                 );
               })}
             </div>
+            {capability.preferCompactResolution && (
+              <p className="text-[10px] text-[#8B93A5] mt-1.5 leading-relaxed">
+                720p and 1080p are optimized for mobile memory. 4K export is reserved for desktop browsers.
+              </p>
+            )}
             {settings.resolution === "4k" && (
               <p className="text-[10px] text-[#FCD34D] mt-1.5">
                 4K encoding uses significant browser memory and runs in real time. Consider 1080p for longer timelines.
@@ -228,7 +235,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                   key={rate}
                   disabled={isBusy}
                   onClick={() => setSettings((s) => ({ ...s, fps: rate }))}
-                  className={`h-8 rounded border text-xs font-mono font-medium transition-colors cursor-pointer disabled:opacity-50 ${
+                  className={`h-10 sm:h-8 rounded border text-xs font-mono font-medium transition-colors cursor-pointer disabled:opacity-50 ${
                     settings.fps === rate
                       ? "border-[#2F80ED] bg-[#1A2538] text-[#60A5FA]"
                       : "border-[#252A36] bg-[#101217] text-[#C2C7D2] hover:text-white"
@@ -244,18 +251,18 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           {progress.phase !== "idle" && (
             <div className="rounded border border-[#252A36] bg-[#0F1116] p-3 space-y-2">
               <div className="flex items-center justify-between text-[11px]">
-                <span className="flex items-center gap-1.5 text-[#E5E9F0]">
-                  {isBusy && <Loader2 className="w-3.5 h-3.5 animate-spin text-[#60A5FA]" />}
+                <span className="flex items-center gap-1.5 text-[#E5E9F0] min-w-0">
+                  {isBusy && <Loader2 className="w-3.5 h-3.5 animate-spin text-[#60A5FA] shrink-0" />}
                   {progress.phase === "done" && (
-                    <CheckCircle2 className="w-3.5 h-3.5 text-[#34D399]" />
+                    <CheckCircle2 className="w-3.5 h-3.5 text-[#34D399] shrink-0" />
                   )}
                   {(progress.phase === "error" || progress.phase === "cancelled") && (
-                    <AlertCircle className="w-3.5 h-3.5 text-[#F87171]" />
+                    <AlertCircle className="w-3.5 h-3.5 text-[#F87171] shrink-0" />
                   )}
                   <span className="truncate">{progress.message}</span>
                 </span>
                 {isBusy && (
-                  <span className="font-mono tabular-nums text-[#9AA3B5] ml-2">
+                  <span className="font-mono tabular-nums text-[#9AA3B5] ml-2 shrink-0">
                     {progress.progress}%
                   </span>
                 )}
@@ -280,7 +287,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                   <a
                     href={progress.outputUrl}
                     download={progress.outputFilename || "editly_export.webm"}
-                    className="h-7 px-3 rounded bg-[#34D399] hover:bg-[#10B981] text-[#0E0F12] text-xs font-semibold flex items-center gap-1.5"
+                    className="h-9 sm:h-7 px-3 rounded bg-[#34D399] hover:bg-[#10B981] text-[#0E0F12] text-xs font-semibold flex items-center gap-1.5"
                   >
                     <Download className="w-3.5 h-3.5" />
                     <span>Download File</span>
@@ -291,11 +298,11 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           )}
         </div>
 
-        <div className="px-4 py-3 border-t border-[#232732] bg-[#111318] flex items-center justify-end gap-2">
+        <div className="px-4 py-3 border-t border-[#232732] bg-[#111318] flex items-center justify-end gap-2 shrink-0 pb-safe">
           {isBusy ? (
             <button
               onClick={handleCancel}
-              className="h-8 px-4 rounded bg-[#4A1E24] hover:bg-[#5E262E] text-[#FECACA] text-xs font-semibold cursor-pointer"
+              className="h-10 sm:h-8 px-4 rounded bg-[#4A1E24] hover:bg-[#5E262E] text-[#FECACA] text-xs font-semibold cursor-pointer"
             >
               Cancel Export
             </button>
@@ -303,14 +310,14 @@ export const ExportModal: React.FC<ExportModalProps> = ({
             <>
               <button
                 onClick={handleClose}
-                className="h-8 px-3 rounded text-xs font-medium text-[#C2C7D2] hover:text-white hover:bg-[#1E222B] cursor-pointer"
+                className="h-10 sm:h-8 px-4 sm:px-3 rounded text-xs font-medium text-[#C2C7D2] hover:text-white hover:bg-[#1E222B] cursor-pointer"
               >
                 Close
               </button>
               <button
                 onClick={handleStart}
                 disabled={!hasRecorder || duration <= 0.05}
-                className="h-8 px-4 rounded bg-[#2F80ED] hover:bg-[#2670D4] disabled:opacity-45 disabled:cursor-not-allowed text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                className="h-10 sm:h-8 px-4 rounded bg-[#2F80ED] hover:bg-[#2670D4] disabled:opacity-45 disabled:cursor-not-allowed text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
               >
                 <Download className="w-3.5 h-3.5" />
                 <span>Start Export</span>

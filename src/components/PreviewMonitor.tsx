@@ -13,6 +13,7 @@ import {
   Scan,
   X,
   RotateCw,
+  SplitSquareHorizontal,
 } from "lucide-react";
 import type {
   AspectRatio,
@@ -38,12 +39,14 @@ import {
 import { mapClipTimeToSourceTime } from "../engine/keyframes";
 import { getFontCssStack, subscribeFontLoad } from "../engine/fontsLibrary";
 import { onFlagAssetLoaded } from "../engine/flagAssets";
+import { onStickerAssetLoaded } from "../engine/stickerAssets";
 import {
   applyAudioFilterChain,
   createAudioFilterChain,
   type AudioFilterChain,
 } from "../engine/audioEffects";
 import { ContextualToolbar, type FloatingAnchorBounds } from "./ContextualToolbar";
+import type { ViewportTier } from "../engine/responsive";
 
 type HandleKind = "nw" | "ne" | "sw" | "se" | "n" | "s" | "e" | "w" | "rotate";
 
@@ -104,6 +107,13 @@ interface PreviewMonitorProps {
   onContextMenuClip: (e: React.MouseEvent, clipId: string) => void;
   previewAsset: MediaAsset | null;
   onClosePreviewAsset: () => void;
+  bypassEffects?: boolean;
+  onToggleBypassEffects?: () => void;
+  bypassFilters?: boolean;
+  onToggleBypassFilters?: () => void;
+  viewportTier?: ViewportTier;
+  isCoarsePointer?: boolean;
+  onOpenMobileProperties?: () => void;
 }
 
 const ASPECT_RATIOS: AspectRatio[] = ["16:9", "9:16", "1:1", "4:5"];
@@ -141,7 +151,16 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
   onContextMenuClip,
   previewAsset,
   onClosePreviewAsset,
+  bypassEffects,
+  onToggleBypassEffects,
+  bypassFilters,
+  onToggleBypassFilters,
+  viewportTier = "desktop",
+  isCoarsePointer = false,
+  onOpenMobileProperties,
 }) => {
+  const isMobile = viewportTier === "mobile";
+  const touchHandles = isCoarsePointer || isMobile;
   const containerRef = useRef<HTMLDivElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -153,17 +172,48 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
   const activeRectsRef = useRef<ElementLayoutRect[]>([]);
   const lastRectRef = useRef<ElementLayoutRect | null>(null);
   const dragRef = useRef<DragState | null>(null);
+  const activePointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const pinchRef = useRef<{
+    clipId: string;
+    startDist: number;
+    startAngle: number;
+    startScale: number;
+    startRotation: number;
+    pushedHistory: boolean;
+  } | null>(null);
+  const lastTapRef = useRef<{ clipId: string; time: number } | null>(null);
 
   const [volume, setVolume] = useState(1);
   const [muted, setMuted] = useState(false);
   const [fitMode, setFitMode] = useState<"fit" | "fill">("fit");
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [fallbackFullscreen, setFallbackFullscreen] = useState(false);
   const [selectedRect, setSelectedRect] = useState<ElementLayoutRect | null>(null);
   const [secondaryRects, setSecondaryRects] = useState<ElementLayoutRect[]>([]);
   const [snapGuides, setSnapGuides] = useState<{ x: boolean; y: boolean }>({ x: false, y: false });
   const [activeRotationBadge, setActiveRotationBadge] = useState<number | null>(null);
   const [isInteracting, setIsInteracting] = useState(false);
   const [viewportTick, setViewportTick] = useState(0);
+  const [localBypassEffects, setLocalBypassEffects] = useState(false);
+  const [previewQuality, setPreviewQuality] = useState<"fast" | "high">("fast");
+  const effectiveBypass = bypassEffects ?? localBypassEffects;
+  const effectiveBypassFilters = Boolean(bypassFilters);
+  const effectiveCompareAny = effectiveBypass || effectiveBypassFilters;
+  const handleToggleBypass = () => {
+    if (onToggleBypassEffects && onToggleBypassFilters) {
+      if (effectiveCompareAny) {
+        if (effectiveBypass) onToggleBypassEffects();
+        if (effectiveBypassFilters) onToggleBypassFilters();
+      } else {
+        onToggleBypassEffects();
+        onToggleBypassFilters();
+      }
+    } else if (onToggleBypassEffects) {
+      onToggleBypassEffects();
+    } else {
+      setLocalBypassEffects((b) => !b);
+    }
+  };
 
   // Recompute floating toolbar anchor when workspace panels or window resize
   useEffect(() => {
@@ -188,6 +238,9 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
     onUpdateClip,
     onUpdateMultipleClips,
     onPushHistory,
+    effectiveBypass,
+    effectiveBypassFilters,
+    previewQuality,
   });
   stateRef.current = {
     tracks,
@@ -202,6 +255,9 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
     onUpdateClip,
     onUpdateMultipleClips,
     onPushHistory,
+    effectiveBypass,
+    effectiveBypassFilters,
+    previewQuality,
   };
 
   const dims = getResolutionDimensions(aspectRatio, "720p");
@@ -282,7 +338,7 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
     };
   }, []);
 
-  // Re-render preview frame and selection box whenever a Google Font or flag SVG finishes loading
+  // Re-render preview frame and selection box whenever a Google Font, flag, or sticker SVG finishes loading
   useEffect(() => {
     const unsubFont = subscribeFontLoad(() => {
       drawCurrent();
@@ -290,9 +346,13 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
     const unsubFlag = onFlagAssetLoaded(() => {
       drawCurrent();
     });
+    const unsubSticker = onStickerAssetLoaded(() => {
+      drawCurrent();
+    });
     return () => {
       unsubFont();
       unsubFlag();
+      unsubSticker();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -453,7 +513,11 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
       images: imagesRef.current,
     };
     const t = currentTimeRef.current;
-    renderFrameToCanvas(canvas, stateRef.current.clips, stateRef.current.tracks, sources, t);
+    renderFrameToCanvas(canvas, stateRef.current.clips, stateRef.current.tracks, sources, t, {
+      isPreview: stateRef.current.previewQuality === "fast",
+      bypassEffects: stateRef.current.effectiveBypass,
+      bypassFilters: stateRef.current.effectiveBypassFilters,
+    });
 
     const rects = getActiveElementLayoutRects(
       canvas,
@@ -493,7 +557,7 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
     tick();
     return () => cancelAnimationFrame(rafId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isPlaying, tracks, clips, aspectRatio, volume, muted, currentTimeDisplay, selectedClipId, selectedClipIds]);
+  }, [isPlaying, tracks, clips, aspectRatio, volume, muted, currentTimeDisplay, selectedClipId, selectedClipIds, effectiveBypass, effectiveBypassFilters, previewQuality]);
 
   const toCanvasPoint = (clientX: number, clientY: number) => {
     const canvas = canvasRef.current;
@@ -575,8 +639,45 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
     return null;
   };
 
+  const tryStartPinchGesture = () => {
+    if (activePointersRef.current.size !== 2) return;
+    const pts = Array.from(activePointersRef.current.values());
+    const p1 = pts[0];
+    const p2 = pts[1];
+    const dist = Math.max(8, Math.hypot(p2.x - p1.x, p2.y - p1.y));
+    const angle = Math.atan2(p2.y - p1.y, p2.x - p1.x);
+
+    const midX = (p1.x + p2.x) / 2;
+    const midY = (p1.y + p2.y) / 2;
+    const targetId =
+      stateRef.current.selectedClipId || hitTestTopElement(midX, midY)?.clipId || null;
+    if (!targetId || isClipLocked(targetId)) return;
+    const clip = stateRef.current.clips.find((c) => c.id === targetId);
+    if (!clip || clip.type === "audio") return;
+
+    dragRef.current = null;
+    pinchRef.current = {
+      clipId: clip.id,
+      startDist: dist,
+      startAngle: angle,
+      startScale: clip.transform.scale,
+      startRotation: clip.transform.rotation,
+      pushedHistory: false,
+    };
+    setIsInteracting(true);
+  };
+
   const handleCanvasPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (previewAsset || e.button !== 0) return;
+    if (previewAsset) return;
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+
+    activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (activePointersRef.current.size === 2) {
+      e.stopPropagation();
+      tryStartPinchGesture();
+      return;
+    }
+
     const hit = hitTestTopElement(e.clientX, e.clientY);
 
     if (!hit) {
@@ -593,6 +694,22 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
     if (e.shiftKey) {
       stateRef.current.onSelectClip(hit.clipId, true);
       return;
+    }
+
+    // Touch double-tap to open inline text editing
+    if (e.pointerType !== "mouse") {
+      const now = performance.now();
+      const prevTap = lastTapRef.current;
+      if (prevTap && prevTap.clipId === hit.clipId && now - prevTap.time < 340) {
+        const clip = stateRef.current.clips.find((c) => c.id === hit.clipId);
+        if (clip && clip.type === "text" && !isClipLocked(clip.id)) {
+          lastTapRef.current = null;
+          onSelectClip(clip.id, false);
+          onChangeEditingTextClipId(clip.id);
+          return;
+        }
+      }
+      lastTapRef.current = { clipId: hit.clipId, time: now };
     }
 
     // If clicking a member of an existing selection keep multi-select for dragging
@@ -675,9 +792,44 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
     }
   };
 
-  // Global window listeners for smooth drag / resize / rotate even when cursor leaves canvas
+  // Global window listeners for smooth drag / resize / rotate / two-finger pinch+twist
   useEffect(() => {
     const onPointerMove = (e: PointerEvent) => {
+      if (activePointersRef.current.has(e.pointerId)) {
+        activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      }
+
+      const pinch = pinchRef.current;
+      if (pinch && activePointersRef.current.size >= 2) {
+        const pts = Array.from(activePointersRef.current.values());
+        const p1 = pts[0];
+        const p2 = pts[1];
+        const dist = Math.max(8, Math.hypot(p2.x - p1.x, p2.y - p1.y));
+        const angle = Math.atan2(p2.y - p1.y, p2.x - p1.x);
+        const clip = stateRef.current.clips.find((c) => c.id === pinch.clipId);
+        if (clip) {
+          if (!pinch.pushedHistory) {
+            stateRef.current.onPushHistory();
+            pinch.pushedHistory = true;
+          }
+          const ratio = dist / pinch.startDist;
+          const nextScale = Math.max(
+            0.1,
+            Math.min(4, Math.round(pinch.startScale * ratio * 1000) / 1000)
+          );
+          let deltaDeg = ((angle - pinch.startAngle) * 180) / Math.PI;
+          while (deltaDeg > 180) deltaDeg -= 360;
+          while (deltaDeg < -180) deltaDeg += 360;
+          let nextRot = Math.round(pinch.startRotation + deltaDeg);
+          nextRot = ((nextRot + 180) % 360 + 360) % 360 - 180;
+          setActiveRotationBadge(nextRot);
+          stateRef.current.onUpdateClip(clip.id, {
+            transform: { ...clip.transform, scale: nextScale, rotation: nextRot },
+          });
+        }
+        return;
+      }
+
       const drag = dragRef.current;
       const canvas = canvasRef.current;
       if (!drag || !canvas) return;
@@ -848,37 +1000,64 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
       }
     };
 
-    const onPointerUp = () => {
-      if (!dragRef.current) return;
-      dragRef.current = null;
-      setIsInteracting(false);
-      setSnapGuides({ x: false, y: false });
-      setActiveRotationBadge(null);
+    const onPointerUp = (e: PointerEvent) => {
+      activePointersRef.current.delete(e.pointerId);
+      if (pinchRef.current && activePointersRef.current.size < 2) {
+        pinchRef.current = null;
+        setActiveRotationBadge(null);
+      }
+      if (!dragRef.current && !pinchRef.current) {
+        setIsInteracting(false);
+        return;
+      }
+      if (activePointersRef.current.size === 0 || dragRef.current) {
+        dragRef.current = null;
+        setIsInteracting(false);
+        setSnapGuides({ x: false, y: false });
+        setActiveRotationBadge(null);
+      }
     };
 
     window.addEventListener("pointermove", onPointerMove);
     window.addEventListener("pointerup", onPointerUp);
+    window.addEventListener("pointercancel", onPointerUp);
     return () => {
       window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("pointerup", onPointerUp);
+      window.removeEventListener("pointercancel", onPointerUp);
     };
   }, []);
 
   // Listen to fullscreen changes
   useEffect(() => {
     const onFsChange = () => {
-      setIsFullscreen(Boolean(document.fullscreenElement));
+      const active = Boolean(document.fullscreenElement);
+      setIsFullscreen(active);
+      if (!active) setFallbackFullscreen(false);
     };
     document.addEventListener("fullscreenchange", onFsChange);
     return () => document.removeEventListener("fullscreenchange", onFsChange);
   }, []);
 
+  const effectiveFullscreen = isFullscreen || fallbackFullscreen;
+
   const toggleFullscreen = () => {
     if (!containerRef.current) return;
-    if (!document.fullscreenElement) {
-      containerRef.current.requestFullscreen?.().catch(() => undefined);
+    if (effectiveFullscreen) {
+      if (document.fullscreenElement) {
+        document.exitFullscreen?.().catch(() => setFallbackFullscreen(false));
+      } else {
+        setFallbackFullscreen(false);
+      }
+      return;
+    }
+    const req = containerRef.current.requestFullscreen;
+    if (typeof req === "function") {
+      req.call(containerRef.current).catch(() => {
+        setFallbackFullscreen(true);
+      });
     } else {
-      document.exitFullscreen?.().catch(() => undefined);
+      setFallbackFullscreen(true);
     }
   };
 
@@ -950,21 +1129,32 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
   return (
     <div
       ref={containerRef}
-      className="flex flex-col flex-1 min-w-0 min-h-0 bg-[#0A0B0E] relative select-none"
+      className={
+        fallbackFullscreen
+          ? "fixed inset-0 z-50 flex flex-col bg-[#0A0B0E] select-none pt-safe pb-safe"
+          : "flex flex-col flex-1 min-w-0 min-h-0 bg-[#0A0B0E] relative select-none"
+      }
     >
       {/* Monitor viewport */}
       <div
         ref={viewportRef}
-        className="flex-1 min-h-0 flex items-center justify-center p-6 overflow-hidden relative"
+        className={`flex-1 min-h-0 flex items-center justify-center overflow-hidden relative touch-none ${
+          isMobile ? "p-2 sm:p-4" : "p-4 lg:p-6"
+        }`}
         onPointerDown={(e) => {
+          activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+          if (activePointersRef.current.size === 2) {
+            tryStartPinchGesture();
+            return;
+          }
           if (e.target === e.currentTarget && !previewAsset) {
             onChangeEditingTextClipId(null);
             onSelectClip(null, false);
           }
         }}
       >
-        {/* Floating Canva-style contextual toolbar directly above selected element */}
-        {!previewAsset && (
+        {/* Floating Canva-style contextual toolbar directly above selected element (Desktop & Tablet) */}
+        {!previewAsset && !isMobile && (
           <ContextualToolbar
             selectedClip={selectedClipObj}
             selectedClips={selectedClipsArr}
@@ -1003,7 +1193,7 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
         >
           {/* Clipped canvas frame surface */}
           <div
-            className="absolute inset-0 overflow-hidden cursor-default"
+            className="absolute inset-0 overflow-hidden cursor-default touch-none"
             onPointerDown={handleCanvasPointerDown}
             onDoubleClick={handleCanvasDoubleClick}
             onContextMenu={handleCanvasContextMenu}
@@ -1070,12 +1260,37 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
                     transform: `translate(-50%, -50%) rotate(${selectedRect.rotation}deg) translate(${(selectedRect.localOffsetX / Math.max(1, selectedRect.width)) * 100}%, ${(selectedRect.localOffsetY / Math.max(1, selectedRect.height)) * 100}%)`,
                   }}
                   onPointerDown={(e) => {
-                    if (isEditingThis || e.button !== 0 || locked) return;
+                    if (isEditingThis || locked) return;
+                    if (e.pointerType === "mouse" && e.button !== 0) return;
+
+                    activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+                    if (activePointersRef.current.size === 2) {
+                      e.stopPropagation();
+                      tryStartPinchGesture();
+                      return;
+                    }
+
                     if (e.shiftKey) {
                       e.stopPropagation();
                       onSelectClip(selectedRect.clipId, true);
                       return;
                     }
+
+                    if (e.pointerType !== "mouse") {
+                      const now = performance.now();
+                      const prevTap = lastTapRef.current;
+                      if (prevTap && prevTap.clipId === selectedRect.clipId && now - prevTap.time < 340) {
+                        const clip = clips.find((c) => c.id === selectedRect.clipId);
+                        if (clip && clip.type === "text" && !locked) {
+                          lastTapRef.current = null;
+                          e.stopPropagation();
+                          onChangeEditingTextClipId(clip.id);
+                          return;
+                        }
+                      }
+                      lastTapRef.current = { clipId: selectedRect.clipId, time: now };
+                    }
+
                     e.stopPropagation();
                     beginMoveDrag(selectedRect.clipId, e.clientX, e.clientY);
                   }}
@@ -1091,8 +1306,8 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
                     e.stopPropagation();
                     onContextMenuClip(e, selectedRect.clipId);
                   }}
-                  title={locked ? "Locked element" : isEditingThis ? "Type text (Esc or click outside to finish)" : "Drag to move · Double-click text to edit · Right-click for menu"}
-                  className={`absolute pointer-events-auto ${
+                  title={locked ? "Locked element" : isEditingThis ? "Type text (Esc or click outside to finish)" : "Drag to move · Double-click text to edit · Pinch to scale & rotate"}
+                  className={`absolute pointer-events-auto touch-none ${
                     locked
                       ? "border-[1.5px] border-dashed border-[#FBBF24] cursor-not-allowed"
                       : isEditingThis
@@ -1120,7 +1335,6 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
                         e.stopPropagation();
                       }}
                       onBlur={() => {
-                        // Allow quick toolbar interactions before closing if user clicked inside toolbar
                         window.setTimeout(() => {
                           if (
                             document.activeElement &&
@@ -1148,7 +1362,11 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
                   {!locked && !isEditingThis && (
                     <>
                       {/* Rotation stem & handle above top center */}
-                      <div className="absolute left-1/2 -top-7 -translate-x-1/2 flex flex-col items-center pointer-events-none">
+                      <div
+                        className={`absolute left-1/2 -translate-x-1/2 flex flex-col items-center pointer-events-none ${
+                          touchHandles ? "-top-9" : "-top-7"
+                        }`}
+                      >
                         {activeRotationBadge !== null && (
                           <div className="absolute -top-6 px-1.5 py-0.5 rounded bg-[#0E0F12]/90 border border-[#2F80ED]/60 font-mono text-[10px] text-[#F1F3F5] tabular-nums whitespace-nowrap shadow-md">
                             {activeRotationBadge}°
@@ -1159,9 +1377,11 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
                           aria-label="Rotate element"
                           title="Drag to rotate (hold Shift to snap 15°)"
                           onPointerDown={(e) => handleHandlePointerDown(e, "rotate", selectedRect)}
-                          className="w-5 h-5 rounded-full bg-[#14161B] hover:bg-[#1D283D] border-[1.5px] border-[#3B82F6] text-[#F1F3F5] flex items-center justify-center shadow-md pointer-events-auto cursor-grab active:cursor-grabbing"
+                          className={`rounded-full bg-[#14161B] hover:bg-[#1D283D] border-[1.5px] border-[#3B82F6] text-[#F1F3F5] flex items-center justify-center shadow-md pointer-events-auto touch-none cursor-grab active:cursor-grabbing ${
+                            touchHandles ? "w-7 h-7" : "w-5 h-5"
+                          }`}
                         >
-                          <RotateCw className="w-2.5 h-2.5" />
+                          <RotateCw className={touchHandles ? "w-3.5 h-3.5" : "w-2.5 h-2.5"} />
                         </button>
                         <div className="w-[1.5px] h-2 bg-[#3B82F6]" />
                       </div>
@@ -1172,28 +1392,36 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
                         aria-label="Resize top left"
                         title="Resize (keeps aspect ratio)"
                         onPointerDown={(e) => handleHandlePointerDown(e, "nw", selectedRect)}
-                        className="absolute -top-[5px] -left-[5px] w-2.5 h-2.5 rounded-[2px] bg-white border-[1.5px] border-[#2F80ED] shadow-sm cursor-nwse-resize"
+                        className={`absolute rounded-[3px] bg-white border-[1.5px] border-[#2F80ED] shadow-sm touch-none cursor-nwse-resize ${
+                          touchHandles ? "-top-2 -left-2 w-4 h-4" : "-top-[5px] -left-[5px] w-2.5 h-2.5"
+                        }`}
                       />
                       <button
                         type="button"
                         aria-label="Resize top right"
                         title="Resize (keeps aspect ratio)"
                         onPointerDown={(e) => handleHandlePointerDown(e, "ne", selectedRect)}
-                        className="absolute -top-[5px] -right-[5px] w-2.5 h-2.5 rounded-[2px] bg-white border-[1.5px] border-[#2F80ED] shadow-sm cursor-nesw-resize"
+                        className={`absolute rounded-[3px] bg-white border-[1.5px] border-[#2F80ED] shadow-sm touch-none cursor-nesw-resize ${
+                          touchHandles ? "-top-2 -right-2 w-4 h-4" : "-top-[5px] -right-[5px] w-2.5 h-2.5"
+                        }`}
                       />
                       <button
                         type="button"
                         aria-label="Resize bottom left"
                         title="Resize (keeps aspect ratio)"
                         onPointerDown={(e) => handleHandlePointerDown(e, "sw", selectedRect)}
-                        className="absolute -bottom-[5px] -left-[5px] w-2.5 h-2.5 rounded-[2px] bg-white border-[1.5px] border-[#2F80ED] shadow-sm cursor-nesw-resize"
+                        className={`absolute rounded-[3px] bg-white border-[1.5px] border-[#2F80ED] shadow-sm touch-none cursor-nesw-resize ${
+                          touchHandles ? "-bottom-2 -left-2 w-4 h-4" : "-bottom-[5px] -left-[5px] w-2.5 h-2.5"
+                        }`}
                       />
                       <button
                         type="button"
                         aria-label="Resize bottom right"
                         title="Resize (keeps aspect ratio)"
                         onPointerDown={(e) => handleHandlePointerDown(e, "se", selectedRect)}
-                        className="absolute -bottom-[5px] -right-[5px] w-2.5 h-2.5 rounded-[2px] bg-white border-[1.5px] border-[#2F80ED] shadow-sm cursor-nwse-resize"
+                        className={`absolute rounded-[3px] bg-white border-[1.5px] border-[#2F80ED] shadow-sm touch-none cursor-nwse-resize ${
+                          touchHandles ? "-bottom-2 -right-2 w-4 h-4" : "-bottom-[5px] -right-[5px] w-2.5 h-2.5"
+                        }`}
                       />
 
                       {/* 4 Edge handles (free width/height resize) */}
@@ -1202,28 +1430,36 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
                         aria-label="Resize top edge"
                         title="Resize height"
                         onPointerDown={(e) => handleHandlePointerDown(e, "n", selectedRect)}
-                        className="absolute -top-[4px] left-1/2 -translate-x-1/2 w-5 h-1.5 rounded-full bg-white border-[1.5px] border-[#2F80ED] shadow-sm cursor-ns-resize"
+                        className={`absolute left-1/2 -translate-x-1/2 rounded-full bg-white border-[1.5px] border-[#2F80ED] shadow-sm touch-none cursor-ns-resize ${
+                          touchHandles ? "-top-[5px] w-7 h-2.5" : "-top-[4px] w-5 h-1.5"
+                        }`}
                       />
                       <button
                         type="button"
                         aria-label="Resize bottom edge"
                         title="Resize height"
                         onPointerDown={(e) => handleHandlePointerDown(e, "s", selectedRect)}
-                        className="absolute -bottom-[4px] left-1/2 -translate-x-1/2 w-5 h-1.5 rounded-full bg-white border-[1.5px] border-[#2F80ED] shadow-sm cursor-ns-resize"
+                        className={`absolute left-1/2 -translate-x-1/2 rounded-full bg-white border-[1.5px] border-[#2F80ED] shadow-sm touch-none cursor-ns-resize ${
+                          touchHandles ? "-bottom-[5px] w-7 h-2.5" : "-bottom-[4px] w-5 h-1.5"
+                        }`}
                       />
                       <button
                         type="button"
                         aria-label="Resize left edge"
                         title="Resize width"
                         onPointerDown={(e) => handleHandlePointerDown(e, "w", selectedRect)}
-                        className="absolute top-1/2 -left-[4px] -translate-y-1/2 w-1.5 h-5 rounded-full bg-white border-[1.5px] border-[#2F80ED] shadow-sm cursor-ew-resize"
+                        className={`absolute top-1/2 -translate-y-1/2 rounded-full bg-white border-[1.5px] border-[#2F80ED] shadow-sm touch-none cursor-ew-resize ${
+                          touchHandles ? "-left-[5px] w-2.5 h-7" : "-left-[4px] w-1.5 h-5"
+                        }`}
                       />
                       <button
                         type="button"
                         aria-label="Resize right edge"
                         title="Resize width"
                         onPointerDown={(e) => handleHandlePointerDown(e, "e", selectedRect)}
-                        className="absolute top-1/2 -right-[4px] -translate-y-1/2 w-1.5 h-5 rounded-full bg-white border-[1.5px] border-[#2F80ED] shadow-sm cursor-ew-resize"
+                        className={`absolute top-1/2 -translate-y-1/2 rounded-full bg-white border-[1.5px] border-[#2F80ED] shadow-sm touch-none cursor-ew-resize ${
+                          touchHandles ? "-right-[5px] w-2.5 h-7" : "-right-[4px] w-1.5 h-5"
+                        }`}
                       />
                     </>
                   )}
@@ -1231,6 +1467,17 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
               </div>
             );
           })()}
+
+          {/* Original / Before Compare indicator */}
+          {effectiveCompareAny && clips.length > 0 && !previewAsset && (
+            <div className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded bg-black/75 border border-[#2F80ED]/60 text-[10px] font-mono text-[#93C5FD] pointer-events-none z-10">
+              {effectiveBypass && effectiveBypassFilters
+                ? "ORIGINAL · FX & FILTERS BYPASSED"
+                : effectiveBypassFilters
+                  ? "ORIGINAL · FILTERS BYPASSED"
+                  : "ORIGINAL · EFFECTS BYPASSED"}
+            </div>
+          )}
 
           {/* Empty state overlay inside monitor */}
           {clips.length === 0 && !previewAsset && (
@@ -1285,38 +1532,38 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
       </div>
 
       {/* Transport & aspect ratio bar */}
-      <div className="h-11 shrink-0 bg-[#12141A] border-t border-[#232732] px-3 flex items-center justify-between gap-3">
+      <div className="h-11 shrink-0 bg-[#12141A] border-t border-[#232732] px-2 sm:px-3 flex items-center justify-between gap-2">
         {/* Left: Timecode */}
-        <div className="flex items-center gap-1.5 min-w-[138px]">
-          <span className="font-mono text-xs font-medium text-[#F1F3F5] tabular-nums">
+        <div className="flex items-center gap-1 min-w-0 sm:min-w-[130px] shrink-0">
+          <span className="font-mono text-[11px] sm:text-xs font-medium text-[#F1F3F5] tabular-nums">
             {formatTimecode(currentTimeDisplay)}
           </span>
-          <span className="text-[11px] text-[#5F6675]">/</span>
-          <span className="font-mono text-xs text-[#8B93A5] tabular-nums">
+          <span className="text-[10px] sm:text-[11px] text-[#5F6675]">/</span>
+          <span className="font-mono text-[11px] sm:text-xs text-[#8B93A5] tabular-nums">
             {formatTimecode(duration)}
           </span>
         </div>
 
         {/* Center: Playback controls */}
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
           <button
             onClick={() => onSeek(0)}
             title="Jump to start (Home)"
-            className="w-7 h-7 rounded flex items-center justify-center text-[#9AA3B5] hover:text-white hover:bg-[#1E222B] transition-colors cursor-pointer"
+            className="hidden sm:flex w-7 h-7 rounded items-center justify-center text-[#9AA3B5] hover:text-white hover:bg-[#1E222B] transition-colors cursor-pointer"
           >
             <SkipBack className="w-3.5 h-3.5" />
           </button>
           <button
             onClick={() => onSeek(Math.max(0, currentTimeRef.current - frameStep))}
             title="Previous frame"
-            className="w-7 h-7 rounded flex items-center justify-center text-[#9AA3B5] hover:text-white hover:bg-[#1E222B] transition-colors cursor-pointer"
+            className="w-8 h-8 sm:w-7 sm:h-7 rounded flex items-center justify-center text-[#9AA3B5] hover:text-white hover:bg-[#1E222B] transition-colors cursor-pointer"
           >
             <ChevronLeft className="w-4 h-4" />
           </button>
           <button
             onClick={onTogglePlay}
             title={isPlaying ? "Pause (Space)" : "Play (Space)"}
-            className="w-8 h-8 rounded-full bg-[#F1F3F5] hover:bg-white text-[#0E0F12] flex items-center justify-center mx-1 transition-colors cursor-pointer"
+            className="w-9 h-9 sm:w-8 sm:h-8 rounded-full bg-[#F1F3F5] hover:bg-white text-[#0E0F12] flex items-center justify-center mx-0.5 sm:mx-1 transition-colors cursor-pointer"
           >
             {isPlaying ? (
               <Pause className="w-4 h-4 fill-current" />
@@ -1327,21 +1574,21 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
           <button
             onClick={() => onSeek(Math.min(duration || 0, currentTimeRef.current + frameStep))}
             title="Next frame"
-            className="w-7 h-7 rounded flex items-center justify-center text-[#9AA3B5] hover:text-white hover:bg-[#1E222B] transition-colors cursor-pointer"
+            className="w-8 h-8 sm:w-7 sm:h-7 rounded flex items-center justify-center text-[#9AA3B5] hover:text-white hover:bg-[#1E222B] transition-colors cursor-pointer"
           >
             <ChevronRight className="w-4 h-4" />
           </button>
           <button
             onClick={() => onSeek(duration)}
             title="Jump to end (End)"
-            className="w-7 h-7 rounded flex items-center justify-center text-[#9AA3B5] hover:text-white hover:bg-[#1E222B] transition-colors cursor-pointer"
+            className="hidden sm:flex w-7 h-7 rounded items-center justify-center text-[#9AA3B5] hover:text-white hover:bg-[#1E222B] transition-colors cursor-pointer"
           >
             <SkipForward className="w-3.5 h-3.5" />
           </button>
         </div>
 
-        {/* Right: Aspect ratio, volume, fit, fullscreen */}
-        <div className="flex items-center gap-2 shrink-0">
+        {/* Right: Aspect ratio, volume, compare, fit, fullscreen */}
+        <div className="flex items-center gap-1 sm:gap-2 shrink-0">
           <div className="hidden lg:flex items-center gap-0.5 bg-[#0E0F12] p-0.5 rounded border border-[#232732]">
             {ASPECT_RATIOS.map((r) => (
               <button
@@ -1357,6 +1604,21 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
               </button>
             ))}
           </div>
+
+          {/* Mobile quick aspect ratio cycler */}
+          {isMobile && (
+            <button
+              type="button"
+              onClick={() => {
+                const idx = ASPECT_RATIOS.indexOf(aspectRatio);
+                onChangeAspectRatio(ASPECT_RATIOS[(idx + 1) % ASPECT_RATIOS.length]);
+              }}
+              title="Tap to cycle aspect ratio"
+              className="h-8 px-2 rounded bg-[#0E0F12] border border-[#232732] font-mono text-[10px] font-medium text-[#93C5FD] cursor-pointer"
+            >
+              {aspectRatio}
+            </button>
+          )}
 
           <div className="hidden sm:flex items-center gap-1.5">
             <button
@@ -1386,9 +1648,40 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
           </div>
 
           <button
+            type="button"
+            onClick={handleToggleBypass}
+            title={effectiveCompareAny ? "Show processed look (After)" : "Compare original unfiltered video (Before)"}
+            className={`hidden sm:flex h-7 px-2 rounded items-center gap-1 text-[10px] font-medium transition-colors cursor-pointer ${
+              effectiveCompareAny
+                ? "text-[#60A5FA] bg-[#1C2433] border border-[#2F80ED]/50"
+                : "text-[#9AA3B5] hover:text-white hover:bg-[#1E222B]"
+            }`}
+          >
+            <SplitSquareHorizontal className="w-3.5 h-3.5" />
+            <span className="hidden xl:inline">{effectiveCompareAny ? "Before" : "Compare"}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setPreviewQuality((q) => (q === "fast" ? "high" : "fast"))}
+            title={
+              previewQuality === "fast"
+                ? "Preview Quality: Fast (switch to Full Detail)"
+                : "Preview Quality: Full Detail (switch to Fast)"
+            }
+            className={`hidden sm:inline-flex h-7 px-1.5 rounded text-[10px] font-mono font-medium transition-colors cursor-pointer ${
+              previewQuality === "high"
+                ? "text-[#34D399] bg-[#142B24]"
+                : "text-[#7D8597] hover:text-white hover:bg-[#1E222B]"
+            }`}
+          >
+            {previewQuality === "high" ? "HQ" : "FAST"}
+          </button>
+
+          <button
             onClick={() => setFitMode((m) => (m === "fit" ? "fill" : "fit"))}
             title={fitMode === "fit" ? "Fill monitor area" : "Fit frame to workspace"}
-            className={`w-7 h-7 rounded flex items-center justify-center transition-colors cursor-pointer ${
+            className={`hidden sm:flex w-7 h-7 rounded items-center justify-center transition-colors cursor-pointer ${
               fitMode === "fill"
                 ? "text-[#60A5FA] bg-[#1C2433]"
                 : "text-[#9AA3B5] hover:text-white hover:bg-[#1E222B]"
@@ -1399,17 +1692,47 @@ export const PreviewMonitor: React.FC<PreviewMonitorProps> = ({
 
           <button
             onClick={toggleFullscreen}
-            title={isFullscreen ? "Exit fullscreen" : "Fullscreen preview"}
-            className="w-7 h-7 rounded flex items-center justify-center text-[#9AA3B5] hover:text-white hover:bg-[#1E222B] transition-colors cursor-pointer"
+            title={effectiveFullscreen ? "Exit fullscreen" : "Fullscreen preview"}
+            aria-label={effectiveFullscreen ? "Exit fullscreen" : "Fullscreen preview"}
+            className="w-8 h-8 sm:w-7 sm:h-7 rounded flex items-center justify-center text-[#9AA3B5] hover:text-white hover:bg-[#1E222B] transition-colors cursor-pointer"
           >
-            {isFullscreen ? (
-              <Minimize2 className="w-3.5 h-3.5" />
+            {effectiveFullscreen ? (
+              <Minimize2 className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
             ) : (
-              <Maximize2 className="w-3.5 h-3.5" />
+              <Maximize2 className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
             )}
           </button>
         </div>
       </div>
+
+      {/* Docked mobile Canva/CapCut contextual toolbar when element is selected */}
+      {isMobile && !effectiveFullscreen && !previewAsset && selectedClipObj && (
+        <ContextualToolbar
+          mobileMode
+          onOpenMobileProperties={onOpenMobileProperties}
+          selectedClip={selectedClipObj}
+          selectedClips={selectedClipsArr}
+          isLocked={selectedLocked}
+          anchorBounds={null}
+          isDragging={isInteracting}
+          onUpdateClip={onUpdateClip}
+          onPushHistory={onPushHistory}
+          onOpenSidebarTab={onOpenSidebarTab}
+          onEnterTextEdit={() => {
+            if (selectedClipObj && selectedClipObj.type === "text" && !selectedLocked) {
+              onChangeEditingTextClipId(selectedClipObj.id);
+            }
+          }}
+          onReplaceMedia={onReplaceMedia}
+          onSplitAtPlayhead={onSplitAtPlayhead}
+          onDuplicateSelected={onDuplicateSelected}
+          onDeleteSelected={onDeleteSelected}
+          onReorderLayer={onReorderLayer}
+          onGroupSelected={onGroupSelected}
+          onUngroupSelected={onUngroupSelected}
+          onAlignSelected={onAlignSelected}
+        />
+      )}
     </div>
   );
 };

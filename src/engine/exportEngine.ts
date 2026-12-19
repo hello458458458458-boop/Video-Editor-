@@ -18,6 +18,7 @@ import {
 import { mapClipTimeToSourceTime } from "./keyframes";
 import { ensureFontsLoadedForClips } from "./fontsLibrary";
 import { ensureFlagAssetsLoadedForClips } from "./flagAssets";
+import { ensureStickerAssetsLoadedForClips } from "./stickerAssets";
 import {
   applyAudioFilterChain,
   createAudioFilterChain,
@@ -227,13 +228,14 @@ export async function runProjectExport(options: {
       recorder.onerror = () => reject(new Error("Recording error during export."));
     });
 
-    onProgress({ phase: "preparing", progress: 5, message: "Loading project fonts & flags..." });
+    onProgress({ phase: "preparing", progress: 5, message: "Loading project fonts, flags & stickers..." });
     await Promise.all([
       ensureFontsLoadedForClips(clips),
       ensureFlagAssetsLoadedForClips(clips),
+      ensureStickerAssetsLoadedForClips(clips),
     ]);
 
-    renderFrameToCanvas(canvas, clips, tracks, sources, 0);
+    renderFrameToCanvas(canvas, clips, tracks, sources, 0, { isPreview: false });
     recorder.start(150);
 
     const startWall = performance.now();
@@ -341,7 +343,7 @@ export async function runProjectExport(options: {
           }
         });
 
-        renderFrameToCanvas(canvas, clips, tracks, sources, t);
+        renderFrameToCanvas(canvas, clips, tracks, sources, t, { isPreview: false });
 
         const pct = Math.min(maxRenderRatio, 6 + (t / duration) * (maxRenderRatio - 6));
         onProgress({

@@ -1,4 +1,5 @@
 import { evaluateKeyframes } from "./keyframes";
+import { buildSinglePassCssFilter } from "./filterEngine";
 import type {
   AspectRatio,
   ClipType,
@@ -32,16 +33,35 @@ export function defaultFilters(): FilterSettings {
     tint: 0,
     highlights: 0,
     shadows: 0,
+    whites: 0,
+    blacks: 0,
+    gamma: 1,
+    vibrance: 0,
+    clarity: 0,
     sharpness: 0,
     fade: 0,
     vignette: 0,
     hue: 0,
+    hslSatShift: 0,
+    hslLumShift: 0,
     rgbR: 1,
     rgbG: 1,
     rgbB: 1,
     curveShadows: 0,
     curveMidtones: 0,
     curveHighlights: 0,
+    stack: [],
+  };
+}
+
+export function cloneFilters(filters: FilterSettings): FilterSettings {
+  return {
+    ...filters,
+    stack: filters.stack?.map((layer) => ({
+      ...layer,
+      id: generateId("flt"),
+      settings: { ...layer.settings },
+    })),
   };
 }
 
@@ -285,7 +305,8 @@ export function createStickerClip(
   color: string,
   label?: string,
   duration = 4,
-  emoji?: string
+  emoji?: string,
+  assetId?: string
 ): TimelineClip {
   return {
     id: generateId("clip"),
@@ -297,7 +318,7 @@ export function createStickerClip(
     trimStart: 0,
     trimEnd: duration,
     sourceDuration: 60,
-    transform: { x: 0, y: 0, scale: emoji ? 0.8 : 0.65, rotation: 0, opacity: 1 },
+    transform: { x: 0, y: 0, scale: assetId ? 0.68 : emoji ? 0.8 : 0.65, rotation: 0, opacity: 1 },
     crop: { top: 0, right: 0, bottom: 0, left: 0 },
     volume: 1,
     muted: true,
@@ -306,7 +327,7 @@ export function createStickerClip(
     fadeOut: 0.2,
     filters: defaultFilters(),
     transition: { type: "none", duration: 0.5 },
-    sticker: { kind, color, label, emoji },
+    sticker: { kind, color, label, emoji, assetId },
   };
 }
 
@@ -344,7 +365,7 @@ export function splitClipAtTime(
     fadeIn: 0,
     transform: { ...clip.transform },
     crop: { ...clip.crop },
-    filters: { ...clip.filters },
+    filters: cloneFilters(clip.filters),
     transition: { type: "none", duration: 0.6 },
     effects: clip.effects?.map((ef) => ({ ...ef, id: generateId("fx") })),
     animations: clip.animations ? { ...clip.animations } : undefined,
@@ -383,7 +404,7 @@ export function duplicateClip(
     startTime: clip.startTime + clip.duration + 0.1,
     transform: { ...clip.transform },
     crop: { ...clip.crop },
-    filters: { ...clip.filters },
+    filters: cloneFilters(clip.filters),
     transition: { ...clip.transition },
     effects: clip.effects?.map((ef) => ({ ...ef, id: generateId("fx") })),
     animations: clip.animations ? { ...clip.animations } : undefined,
@@ -422,7 +443,7 @@ export function cloneClipForClipboard(clip: TimelineClip, startTimeOverride?: nu
       y: clip.type === "audio" ? clip.transform.y : Math.max(-95, Math.min(95, clip.transform.y + 2)),
     },
     crop: { ...clip.crop },
-    filters: { ...clip.filters },
+    filters: cloneFilters(clip.filters),
     transition: { ...clip.transition },
     effects: clip.effects?.map((ef) => ({ ...ef, id: generateId("fx") })),
     animations: clip.animations ? { ...clip.animations } : undefined,
@@ -564,40 +585,7 @@ export function buildCanvasFilterString(
   filters: FilterSettings,
   overrides?: { brightness?: number; contrast?: number; extraBlur?: number }
 ): string {
-  const parts: string[] = [];
-  const intensity = filters.filterIntensity ?? 1;
-  const exposure = filters.exposure ?? 0;
-  const sharpness = filters.sharpness ?? 0;
-  const shadows = filters.shadows ?? 0;
-  const highlights = filters.highlights ?? 0;
-  const curveMid = filters.curveMidtones ?? 0;
-  const curveHi = filters.curveHighlights ?? 0;
-  const curveSh = filters.curveShadows ?? 0;
-  const baseBright = overrides?.brightness ?? filters.brightness;
-  const baseContrast = overrides?.contrast ?? filters.contrast;
-
-  const bright = Math.max(
-    0.05,
-    1 + (baseBright - 1) * intensity + exposure * 0.45 + curveMid * 0.35 + (highlights * 0.15 + shadows * 0.18)
-  );
-  const contrast = Math.max(
-    0.1,
-    1 + (baseContrast - 1) * intensity + sharpness * 0.32 + (curveHi - curveSh) * 0.45
-  );
-  const sat = Math.max(0, 1 + (filters.saturation - 1) * intensity);
-  const gray = Math.max(0, Math.min(1, filters.grayscale * intensity));
-  const sepia = Math.max(0, Math.min(1, filters.sepia * intensity));
-  const hue = (filters.hue ?? 0) * intensity;
-  const blur = Math.max(0, filters.blur + (overrides?.extraBlur ?? 0));
-
-  if (Math.abs(bright - 1) > 0.004) parts.push(`brightness(${bright.toFixed(2)})`);
-  if (Math.abs(contrast - 1) > 0.004) parts.push(`contrast(${contrast.toFixed(2)})`);
-  if (Math.abs(sat - 1) > 0.004) parts.push(`saturate(${sat.toFixed(2)})`);
-  if (Math.abs(hue) > 0.5) parts.push(`hue-rotate(${hue.toFixed(0)}deg)`);
-  if (blur > 0.05) parts.push(`blur(${blur.toFixed(1)}px)`);
-  if (gray > 0.004) parts.push(`grayscale(${gray.toFixed(2)})`);
-  if (sepia > 0.004) parts.push(`sepia(${sepia.toFixed(2)})`);
-  return parts.length > 0 ? parts.join(" ") : "none";
+  return buildSinglePassCssFilter(filters, filters.filterIntensity ?? 1, overrides);
 }
 
 export function getActiveClipsAtTime(

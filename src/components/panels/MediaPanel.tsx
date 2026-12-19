@@ -195,8 +195,8 @@ export const MediaPanel: React.FC<MediaPanelProps> = ({
                     <ImageIcon className="w-5 h-5 text-[#6E7685]" />
                   )}
 
-                  {/* Quick hover controls */}
-                  <div className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-1.5">
+                  {/* Quick hover controls (desktop hover pointers) */}
+                  <div className="hidden [@media(hover:hover)]:flex absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 transition-opacity items-center justify-center gap-1.5">
                     <button
                       onClick={(e) => {
                         e.stopPropagation();
@@ -214,6 +214,34 @@ export const MediaPanel: React.FC<MediaPanelProps> = ({
                       }}
                       title="Remove media"
                       className="w-7 h-7 rounded bg-[#1E222B] hover:bg-[#DC2626] text-[#E5E9F0] flex items-center justify-center cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+
+                  {/* Always-reachable quick action buttons on touch devices */}
+                  <div className="[@media(hover:hover)]:hidden absolute top-1.5 right-1.5 flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onAddToTimeline(asset);
+                      }}
+                      title="Add to timeline"
+                      aria-label={`Add ${asset.name} to timeline`}
+                      className="w-8 h-8 rounded-md bg-[#2F80ED]/95 text-white flex items-center justify-center shadow cursor-pointer"
+                    >
+                      <Plus className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onRemoveAsset(asset.id);
+                      }}
+                      title="Remove media"
+                      aria-label={`Remove ${asset.name}`}
+                      className="w-8 h-8 rounded-md bg-[#181C24]/90 text-[#E5E9F0] flex items-center justify-center shadow cursor-pointer"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>

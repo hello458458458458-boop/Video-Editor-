@@ -51,6 +51,7 @@ import type {
   TransformSettings,
 } from "../types/editor";
 import {
+  cloneFilters,
   defaultFilters,
   formatTimecode,
   generateId,
@@ -62,7 +63,9 @@ import {
   getKeyframeBaseValue,
 } from "../engine/keyframes";
 import { AUDIO_EQ_PRESETS } from "../engine/audioEffects";
+import { getStickerAssetBoxSize } from "../engine/stickerAssets";
 import { EmojiGlyph } from "./EmojiGlyph";
+import { StickerThumb } from "./StickerThumb";
 
 interface InspectorPanelProps {
   selectedClip: TimelineClip | null;
@@ -87,6 +90,10 @@ interface InspectorPanelProps {
   onDuplicateSelected: () => void;
   onDeleteSelected: () => void;
   onCollapse: () => void;
+  onPushHistory?: () => void;
+  copiedFilter?: FilterSettings | null;
+  onCopyFilter?: (filters: FilterSettings) => void;
+  variant?: "sidebar" | "sheet";
 }
 
 type InspectorTab = "basic" | "color" | "speed" | "mask" | "keys";
@@ -220,6 +227,10 @@ function getClipBaseDims(
   }
   if (clip.type === "sticker" && clip.sticker) {
     const s = Math.min(res.width, res.height) * 0.45;
+    if (clip.sticker.assetId) {
+      const box = getStickerAssetBoxSize(clip.sticker.assetId, s);
+      return { width: box.w, height: box.h };
+    }
     if (clip.sticker.emoji) {
       return { width: s * 0.72, height: s * 0.72 };
     }
@@ -288,7 +299,12 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   onDuplicateSelected,
   onDeleteSelected,
   onCollapse,
+  onPushHistory,
+  copiedFilter,
+  onCopyFilter,
+  variant = "sidebar",
 }) => {
+  const isSheet = variant === "sheet";
   const [tab, setTab] = useState<InspectorTab>("basic");
   const [kfProp, setKfProp] = useState<KeyframeProperty>("x");
   const [kfEasing, setKfEasing] = useState<KeyframeEasing>("smooth");
@@ -407,14 +423,16 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
       <aside className="w-full h-full bg-[#14161B] flex flex-col overflow-y-auto min-w-0">
         <div className="h-9 shrink-0 px-3 border-b border-[#232732] flex items-center justify-between gap-2">
           <h2 className="text-xs font-semibold text-[#F1F3F5] truncate">Project Details</h2>
-          <button
-            onClick={onCollapse}
-            title="Collapse inspector"
-            aria-label="Collapse inspector"
-            className="w-6 h-6 rounded flex items-center justify-center text-[#7D8597] hover:text-white hover:bg-[#1E222B] transition-colors shrink-0 cursor-pointer"
-          >
-            <PanelRightClose className="w-3.5 h-3.5" />
-          </button>
+          {!isSheet && (
+            <button
+              onClick={onCollapse}
+              title="Collapse inspector"
+              aria-label="Collapse inspector"
+              className="w-6 h-6 rounded flex items-center justify-center text-[#7D8597] hover:text-white hover:bg-[#1E222B] transition-colors shrink-0 cursor-pointer"
+            >
+              <PanelRightClose className="w-3.5 h-3.5" />
+            </button>
+          )}
         </div>
 
         <Section title="Canvas Format">
@@ -677,14 +695,16 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
               <Unlock className="w-3.5 h-3.5" />
             )}
           </button>
-          <button
-            onClick={onCollapse}
-            title="Collapse inspector"
-            aria-label="Collapse inspector"
-            className="w-6 h-6 rounded flex items-center justify-center text-[#7D8597] hover:text-white hover:bg-[#1E222B] transition-colors shrink-0 cursor-pointer"
-          >
-            <PanelRightClose className="w-3.5 h-3.5" />
-          </button>
+          {!isSheet && (
+            <button
+              onClick={onCollapse}
+              title="Collapse inspector"
+              aria-label="Collapse inspector"
+              className="w-6 h-6 rounded flex items-center justify-center text-[#7D8597] hover:text-white hover:bg-[#1E222B] transition-colors shrink-0 cursor-pointer"
+            >
+              <PanelRightClose className="w-3.5 h-3.5" />
+            </button>
+          )}
         </div>
       </div>
 
@@ -1209,8 +1229,29 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
 
             {/* Sticker style */}
             {selectedClip.type === "sticker" && selectedClip.sticker && (
-              <Section title={selectedClip.sticker.emoji ? "Emoji Overlay" : "Sticker Style"}>
-                {selectedClip.sticker.emoji ? (
+              <Section
+                title={
+                  selectedClip.sticker.emoji
+                    ? "Emoji Overlay"
+                    : selectedClip.sticker.assetId
+                      ? "Graphic Sticker"
+                      : "Sticker Style"
+                }
+              >
+                {selectedClip.sticker.assetId ? (
+                  <div className="flex items-center gap-3 py-1">
+                    <div className="w-11 h-11 rounded bg-[#0E0F12] border border-[#232732] p-1.5 flex items-center justify-center shrink-0">
+                      <StickerThumb
+                        assetId={selectedClip.sticker.assetId}
+                        alt={selectedClip.name}
+                        className="max-w-full max-h-full w-auto h-auto object-contain"
+                      />
+                    </div>
+                    <div className="text-[11px] text-[#8B93A5] leading-snug">
+                      High-resolution transparent vector graphic, crisp at 1080p and 4K export.
+                    </div>
+                  </div>
+                ) : selectedClip.sticker.emoji ? (
                   <div className="flex items-center gap-3 py-1">
                     <EmojiGlyph
                       char={selectedClip.sticker.emoji}
@@ -1271,24 +1312,68 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
               <Section
                 title="Basic Adjustment"
                 right={
-                  <button
-                    type="button"
-                    onClick={() => onUpdateClip(selectedClip.id, { filters: defaultFilters() })}
-                    className="text-[10px] text-[#8B93A5] hover:text-white flex items-center gap-1 cursor-pointer"
-                  >
-                    <RotateCcw className="w-2.5 h-2.5" />
-                    <span>Reset</span>
-                  </button>
+                  <div className="flex items-center gap-1.5">
+                    {onCopyFilter && (
+                      <button
+                        type="button"
+                        onClick={() => onCopyFilter(cloneFilters(selectedClip.filters))}
+                        title="Copy filter & color grade"
+                        className="text-[10px] text-[#8B93A5] hover:text-white flex items-center gap-0.5 cursor-pointer"
+                      >
+                        <Clipboard className="w-2.5 h-2.5" />
+                      </button>
+                    )}
+                    {copiedFilter && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onPushHistory?.();
+                          onUpdateClip(selectedClip.id, { filters: cloneFilters(copiedFilter) });
+                        }}
+                        title="Paste copied filter & color grade"
+                        className="text-[10px] text-[#60A5FA] hover:text-white flex items-center gap-0.5 cursor-pointer"
+                      >
+                        <ClipboardPaste className="w-2.5 h-2.5" />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onPushHistory?.();
+                        onUpdateClip(selectedClip.id, { filters: defaultFilters() });
+                      }}
+                      className="text-[10px] text-[#8B93A5] hover:text-white flex items-center gap-1 cursor-pointer"
+                    >
+                      <RotateCcw className="w-2.5 h-2.5" />
+                      <span>Reset</span>
+                    </button>
+                  </div>
                 }
               >
+                <div className="flex items-center justify-between text-[10px] text-[#9AA3B5] pb-1 border-b border-[#232732]">
+                  <span className="truncate">
+                    Look: <span className="text-[#E5E9F0] font-medium">{selectedClip.filters.presetName || "Original"}</span>
+                  </span>
+                  {(selectedClip.filters.stack?.length ?? 0) > 0 && (
+                    <span className="font-mono text-[#60A5FA] shrink-0">
+                      +{selectedClip.filters.stack!.length} stacked
+                    </span>
+                  )}
+                </div>
+                <SliderRow label="Filter Intensity" value={selectedClip.filters.filterIntensity ?? 1} min={0} max={1} step={0.02} display={`${Math.round((selectedClip.filters.filterIntensity ?? 1) * 100)}%`} onChange={(filterIntensity) => updateFilter({ filterIntensity })} />
+                <SliderRow label="Exposure" value={selectedClip.filters.exposure ?? 0} min={-1} max={1} step={0.02} display={`${Math.round((selectedClip.filters.exposure ?? 0) * 100)}`} onChange={(exposure) => updateFilter({ exposure })} />
                 <SliderRow label="Brightness" value={selectedClip.filters.brightness} min={0.2} max={2} step={0.02} display={`${Math.round(selectedClip.filters.brightness * 100)}%`} onChange={(brightness) => updateFilter({ brightness })} />
                 <SliderRow label="Contrast" value={selectedClip.filters.contrast} min={0.2} max={2} step={0.02} display={`${Math.round(selectedClip.filters.contrast * 100)}%`} onChange={(contrast) => updateFilter({ contrast })} />
-                <SliderRow label="Saturation" value={selectedClip.filters.saturation} min={0} max={2} step={0.02} display={`${Math.round(selectedClip.filters.saturation * 100)}%`} onChange={(saturation) => updateFilter({ saturation })} />
-                <SliderRow label="Exposure" value={selectedClip.filters.exposure ?? 0} min={-1} max={1} step={0.02} display={`${Math.round((selectedClip.filters.exposure ?? 0) * 100)}`} onChange={(exposure) => updateFilter({ exposure })} />
-                <SliderRow label="Temperature" value={selectedClip.filters.temperature ?? 0} min={-1} max={1} step={0.02} display={`${Math.round((selectedClip.filters.temperature ?? 0) * 100)}`} onChange={(temperature) => updateFilter({ temperature })} />
-                <SliderRow label="Tint" value={selectedClip.filters.tint ?? 0} min={-1} max={1} step={0.02} display={`${Math.round((selectedClip.filters.tint ?? 0) * 100)}`} onChange={(tint) => updateFilter({ tint })} />
+                <SliderRow label="Gamma" value={selectedClip.filters.gamma ?? 1} min={0.5} max={1.8} step={0.02} display={`${(selectedClip.filters.gamma ?? 1).toFixed(2)}`} onChange={(gamma) => updateFilter({ gamma })} />
                 <SliderRow label="Highlights" value={selectedClip.filters.highlights ?? 0} min={-1} max={1} step={0.02} display={`${Math.round((selectedClip.filters.highlights ?? 0) * 100)}`} onChange={(highlights) => updateFilter({ highlights })} />
                 <SliderRow label="Shadows" value={selectedClip.filters.shadows ?? 0} min={-1} max={1} step={0.02} display={`${Math.round((selectedClip.filters.shadows ?? 0) * 100)}`} onChange={(shadows) => updateFilter({ shadows })} />
+                <SliderRow label="Whites" value={selectedClip.filters.whites ?? 0} min={-1} max={1} step={0.02} display={`${Math.round((selectedClip.filters.whites ?? 0) * 100)}`} onChange={(whites) => updateFilter({ whites })} />
+                <SliderRow label="Blacks" value={selectedClip.filters.blacks ?? 0} min={-1} max={1} step={0.02} display={`${Math.round((selectedClip.filters.blacks ?? 0) * 100)}`} onChange={(blacks) => updateFilter({ blacks })} />
+                <SliderRow label="Saturation" value={selectedClip.filters.saturation} min={0} max={2} step={0.02} display={`${Math.round(selectedClip.filters.saturation * 100)}%`} onChange={(saturation) => updateFilter({ saturation })} />
+                <SliderRow label="Vibrance" value={selectedClip.filters.vibrance ?? 0} min={-1} max={1} step={0.02} display={`${Math.round((selectedClip.filters.vibrance ?? 0) * 100)}`} onChange={(vibrance) => updateFilter({ vibrance })} />
+                <SliderRow label="Temperature" value={selectedClip.filters.temperature ?? 0} min={-1} max={1} step={0.02} display={`${Math.round((selectedClip.filters.temperature ?? 0) * 100)}`} onChange={(temperature) => updateFilter({ temperature })} />
+                <SliderRow label="Tint" value={selectedClip.filters.tint ?? 0} min={-1} max={1} step={0.02} display={`${Math.round((selectedClip.filters.tint ?? 0) * 100)}`} onChange={(tint) => updateFilter({ tint })} />
+                <SliderRow label="Clarity" value={selectedClip.filters.clarity ?? 0} min={0} max={1} step={0.02} display={`${Math.round((selectedClip.filters.clarity ?? 0) * 100)}%`} onChange={(clarity) => updateFilter({ clarity })} />
                 <SliderRow label="Sharpness" value={selectedClip.filters.sharpness ?? 0} min={0} max={1} step={0.02} display={`${Math.round((selectedClip.filters.sharpness ?? 0) * 100)}%`} onChange={(sharpness) => updateFilter({ sharpness })} />
                 <SliderRow label="Fade" value={selectedClip.filters.fade ?? 0} min={0} max={1} step={0.02} display={`${Math.round((selectedClip.filters.fade ?? 0) * 100)}%`} onChange={(fade) => updateFilter({ fade })} />
                 <SliderRow label="Vignette" value={selectedClip.filters.vignette ?? 0} min={0} max={1} step={0.02} display={`${Math.round((selectedClip.filters.vignette ?? 0) * 100)}%`} onChange={(vignette) => updateFilter({ vignette })} />
@@ -1296,6 +1381,8 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
 
               <Section title="Advanced Grading (HSL / RGB / Curves)">
                 <SliderRow label="Hue Shift (HSL)" value={selectedClip.filters.hue ?? 0} min={-180} max={180} step={1} display={`${Math.round(selectedClip.filters.hue ?? 0)}°`} onChange={(hue) => updateFilter({ hue })} />
+                <SliderRow label="HSL Saturation" value={selectedClip.filters.hslSatShift ?? 0} min={-0.6} max={0.6} step={0.02} display={`${Math.round((selectedClip.filters.hslSatShift ?? 0) * 100)}`} onChange={(hslSatShift) => updateFilter({ hslSatShift })} />
+                <SliderRow label="HSL Luminance" value={selectedClip.filters.hslLumShift ?? 0} min={-0.5} max={0.5} step={0.02} display={`${Math.round((selectedClip.filters.hslLumShift ?? 0) * 100)}`} onChange={(hslLumShift) => updateFilter({ hslLumShift })} />
                 <div className="space-y-2 pt-1">
                   <span className="text-[10px] font-medium text-[#7D8597] block">RGB Channel Balance</span>
                   <SliderRow label="Red" value={selectedClip.filters.rgbR ?? 1} min={0.2} max={1.8} step={0.02} display={`${Math.round((selectedClip.filters.rgbR ?? 1) * 100)}%`} onChange={(rgbR) => updateFilter({ rgbR })} />

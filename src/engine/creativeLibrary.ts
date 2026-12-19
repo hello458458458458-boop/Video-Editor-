@@ -2,10 +2,6 @@ import type {
   AnimationComboType,
   AnimationInType,
   AnimationOutType,
-  EffectCategory,
-  EffectPresetId,
-  FilterCategory,
-  FilterSettings,
   TransitionCategory,
 } from "../types/editor";
 
@@ -119,140 +115,30 @@ export const TRANSITION_PRESETS: TransitionPreset[] = [
 export const TRANSITION_MAP = new Map(TRANSITION_PRESETS.map((t) => [t.id, t]));
 
 // ---------------------------------------------------------------------------
-// 2. FILTERS LIBRARY (12 Categories, 36 Original Graded Looks)
+// 2. FILTERS LIBRARY (1,136+ Real Graded Looks across 50 Categories)
 // ---------------------------------------------------------------------------
-
-export interface FilterPreset {
-  id: string;
-  name: string;
-  category: FilterCategory;
-  settings: Partial<FilterSettings>;
-}
-
-export const FILTER_CATEGORIES: Array<{ id: FilterCategory | "all"; label: string }> = [
-  { id: "all", label: "All" },
-  { id: "cinematic", label: "Cinematic" },
-  { id: "vintage", label: "Vintage" },
-  { id: "retro", label: "Retro" },
-  { id: "film", label: "Film" },
-  { id: "portrait", label: "Portrait" },
-  { id: "landscape", label: "Landscape" },
-  { id: "warm", label: "Warm" },
-  { id: "cool", label: "Cool" },
-  { id: "moody", label: "Moody" },
-  { id: "bw", label: "Black & White" },
-  { id: "colorful", label: "Colorful" },
-  { id: "dramatic", label: "Dramatic" },
-];
-
-export const CREATIVE_FILTER_PRESETS: FilterPreset[] = [
-  // Cinematic
-  { id: "cinema-warm", name: "Warm Cinema", category: "cinematic", settings: { brightness: 1.04, contrast: 1.14, saturation: 1.12, sepia: 0.16, temperature: 0.18, shadows: -0.1, vignette: 0.25 } },
-  { id: "cinema-teal", name: "Amber & Teal", category: "cinematic", settings: { brightness: 1.02, contrast: 1.2, saturation: 1.18, temperature: -0.15, highlights: 0.12, shadows: -0.12, hue: -8, vignette: 0.3 } },
-  { id: "cinema-blockbuster", name: "Wide Screen", category: "cinematic", settings: { brightness: 0.96, contrast: 1.26, saturation: 0.92, temperature: -0.08, vignette: 0.35 } },
-
-  // Vintage
-  { id: "vintage-sepia", name: "Sepia Archive", category: "vintage", settings: { brightness: 1.02, contrast: 1.05, saturation: 0.78, sepia: 0.8, fade: 0.16, vignette: 0.3 } },
-  { id: "vintage-postcard", name: "Old Postcard", category: "vintage", settings: { brightness: 1.06, contrast: 0.9, saturation: 0.72, sepia: 0.35, temperature: 0.25, fade: 0.22 } },
-  { id: "vintage-dusty", name: "Dusty Attic", category: "vintage", settings: { brightness: 0.98, contrast: 0.88, saturation: 0.65, sepia: 0.28, tint: 0.12, fade: 0.28 } },
-
-  // Retro
-  { id: "retro-80s", name: "Neon 84", category: "retro", settings: { brightness: 1.04, contrast: 1.22, saturation: 1.45, tint: 0.22, hue: -12, vignette: 0.28 } },
-  { id: "retro-70s", name: "Sunfade 70s", category: "retro", settings: { brightness: 1.05, contrast: 0.94, saturation: 1.08, sepia: 0.26, temperature: 0.32, fade: 0.18 } },
-  { id: "retro-polaroid", name: "Instant Print", category: "retro", settings: { brightness: 1.08, contrast: 0.92, saturation: 0.95, temperature: 0.14, fade: 0.25, tint: -0.06 } },
-
-  // Film
-  { id: "faded-film", name: "Faded Film", category: "film", settings: { brightness: 1.07, contrast: 0.84, saturation: 0.8, sepia: 0.12, fade: 0.24 } },
-  { id: "film-kodak-gold", name: "Golden Stock", category: "film", settings: { brightness: 1.05, contrast: 1.08, saturation: 1.18, temperature: 0.24, highlights: 0.08 } },
-  { id: "film-muted", name: "Silver Halide", category: "film", settings: { brightness: 1.0, contrast: 1.15, saturation: 0.62, grayscale: 0.35, fade: 0.12 } },
-
-  // Portrait
-  { id: "portrait-soft", name: "Soft Skin", category: "portrait", settings: { brightness: 1.06, contrast: 0.95, saturation: 1.04, temperature: 0.1, fade: 0.08, highlights: 0.08 } },
-  { id: "portrait-glow", name: "Studio Glow", category: "portrait", settings: { brightness: 1.08, contrast: 1.06, saturation: 1.08, exposure: 0.08, sharpness: 0.25 } },
-  { id: "portrait-clean", name: "Crisp Tone", category: "portrait", settings: { brightness: 1.03, contrast: 1.1, saturation: 1.02, temperature: 0.06, sharpness: 0.35 } },
-
-  // Landscape
-  { id: "land-emerald", name: "Lush Trail", category: "landscape", settings: { brightness: 1.02, contrast: 1.16, saturation: 1.32, hue: 4, sharpness: 0.3 } },
-  { id: "land-alpine", name: "Alpine Crisp", category: "landscape", settings: { brightness: 1.04, contrast: 1.2, saturation: 1.18, temperature: -0.18, sharpness: 0.35 } },
-  { id: "land-horizon", name: "Golden Horizon", category: "landscape", settings: { brightness: 1.05, contrast: 1.12, saturation: 1.26, temperature: 0.28, highlights: 0.1 } },
-
-  // Warm
-  { id: "warm-sunset", name: "Sunset Amber", category: "warm", settings: { brightness: 1.04, contrast: 1.1, saturation: 1.22, temperature: 0.38, sepia: 0.12 } },
-  { id: "warm-honey", name: "Honey Glow", category: "warm", settings: { brightness: 1.07, contrast: 1.02, saturation: 1.12, temperature: 0.26, fade: 0.08 } },
-  { id: "warm-desert", name: "Terracotta", category: "warm", settings: { brightness: 1.02, contrast: 1.16, saturation: 1.18, temperature: 0.34, tint: 0.1 } },
-
-  // Cool
-  { id: "cool-matte", name: "Cool Matte", category: "cool", settings: { brightness: 1.02, contrast: 0.92, saturation: 0.85, grayscale: 0.1, temperature: -0.22, fade: 0.12 } },
-  { id: "cool-arctic", name: "Arctic Blue", category: "cool", settings: { brightness: 1.05, contrast: 1.1, saturation: 0.92, temperature: -0.36 } },
-  { id: "cool-mint", name: "Frost Mint", category: "cool", settings: { brightness: 1.04, contrast: 1.04, saturation: 0.95, temperature: -0.24, tint: -0.18 } },
-
-  // Moody
-  { id: "moody-dusk", name: "Dusk Shadow", category: "moody", settings: { brightness: 0.88, contrast: 1.22, saturation: 0.78, shadows: -0.22, temperature: -0.16, vignette: 0.4 } },
-  { id: "moody-forest", name: "Pine Dusk", category: "moody", settings: { brightness: 0.9, contrast: 1.18, saturation: 0.72, tint: -0.16, shadows: -0.2, vignette: 0.38 } },
-  { id: "moody-rain", name: "Overcast", category: "moody", settings: { brightness: 0.92, contrast: 1.08, saturation: 0.65, temperature: -0.2, fade: 0.16 } },
-
-  // Black & White
-  { id: "noir-bw", name: "Noir B&W", category: "bw", settings: { brightness: 0.98, contrast: 1.36, saturation: 0, grayscale: 1, vignette: 0.32 } },
-  { id: "bw-soft", name: "Soft Mono", category: "bw", settings: { brightness: 1.05, contrast: 0.96, saturation: 0, grayscale: 1, fade: 0.2 } },
-  { id: "bw-silver", name: "Silver Press", category: "bw", settings: { brightness: 1.02, contrast: 1.22, saturation: 0, grayscale: 1, sharpness: 0.3 } },
-
-  // Colorful
-  { id: "vivid-pop", name: "Vivid Pop", category: "colorful", settings: { brightness: 1.06, contrast: 1.16, saturation: 1.52 } },
-  { id: "color-candy", name: "Chroma Pop", category: "colorful", settings: { brightness: 1.08, contrast: 1.12, saturation: 1.65, tint: 0.12 } },
-  { id: "color-tropical", name: "Tropical", category: "colorful", settings: { brightness: 1.05, contrast: 1.18, saturation: 1.42, temperature: 0.15, hue: 6 } },
-
-  // Dramatic
-  { id: "high-contrast", name: "High Contrast", category: "dramatic", settings: { brightness: 1.0, contrast: 1.42, saturation: 1.08, vignette: 0.3 } },
-  { id: "dramatic-storm", name: "Storm Cut", category: "dramatic", settings: { brightness: 0.88, contrast: 1.48, saturation: 0.72, temperature: -0.2, vignette: 0.48 } },
-  { id: "dramatic-bleach", name: "Bleach Bypass", category: "dramatic", settings: { brightness: 0.96, contrast: 1.4, saturation: 0.48, sharpness: 0.4, vignette: 0.35 } },
-];
+export {
+  FILTER_CATEGORIES,
+  CREATIVE_FILTER_PRESETS,
+  FILTER_PRESET_MAP,
+  FILTER_CATEGORY_COUNTS,
+  getFilterPreset,
+  type FilterPreset,
+} from "./filtersLibrary";
 
 // ---------------------------------------------------------------------------
-// 3. VIDEO EFFECTS LIBRARY (18 Real Canvas & Export Effects)
+// 3. VIDEO EFFECTS LIBRARY (1098+ Real Canvas & Export Effects across 30 Categories)
 // ---------------------------------------------------------------------------
-
-export interface VideoEffectPreset {
-  id: EffectPresetId;
-  name: string;
-  category: EffectCategory;
-  description: string;
-  defaultIntensity: number;
-  defaultDuration: number;
-  accent: string;
-}
-
-export const EFFECT_CATEGORIES: Array<{ id: EffectCategory | "all"; label: string }> = [
-  { id: "all", label: "All" },
-  { id: "glitch", label: "Glitch & RGB" },
-  { id: "retro", label: "Retro & Film" },
-  { id: "light", label: "Light & Glow" },
-  { id: "blur", label: "Blur & Focus" },
-  { id: "motion", label: "Motion & Warp" },
-  { id: "particles", label: "Particles" },
-];
-
-export const VIDEO_EFFECT_PRESETS: VideoEffectPreset[] = [
-  { id: "glitch", name: "Glitch", category: "glitch", description: "Sliced signal tearing", defaultIntensity: 0.65, defaultDuration: 2, accent: "linear-gradient(90deg,#EF4444,#111827,#06B6D4)" },
-  { id: "rgb-split", name: "RGB Split", category: "glitch", description: "Offset color channels", defaultIntensity: 0.6, defaultDuration: 3, accent: "linear-gradient(135deg,#F43F5E,#10B981,#3B82F6)" },
-  { id: "chromatic-aberration", name: "Chromatic Fringe", category: "glitch", description: "Subtle lens edge split", defaultIntensity: 0.5, defaultDuration: 4, accent: "linear-gradient(90deg,#3B82F6,#1E293B,#EF4444)" },
-  { id: "vhs", name: "VHS Tape", category: "retro", description: "Scanlines & tape jitter", defaultIntensity: 0.65, defaultDuration: 4, accent: "repeating-linear-gradient(180deg,#1F2937 0 2px,#374151 2px 4px)" },
-  { id: "film-grain", name: "Film Grain", category: "retro", description: "Organic analog grain", defaultIntensity: 0.5, defaultDuration: 4, accent: "linear-gradient(135deg,#44403C,#78716C)" },
-  { id: "noise", name: "Static Noise", category: "retro", description: "High-frequency grain", defaultIntensity: 0.45, defaultDuration: 3, accent: "linear-gradient(135deg,#0F172A,#64748B)" },
-  { id: "glow", name: "Soft Glow", category: "light", description: "Additive bloom halo", defaultIntensity: 0.55, defaultDuration: 4, accent: "radial-gradient(circle,#FDE68A,#1E293B)" },
-  { id: "lens-flare", name: "Lens Flare", category: "light", description: "Warm sunbeam & bokeh", defaultIntensity: 0.6, defaultDuration: 3, accent: "radial-gradient(circle at 25% 25%,#FEF08A,#EA580C 35%,#0F172A 75%)" },
-  { id: "flash", name: "Strobe Flash", category: "light", description: "Timed white pulse", defaultIntensity: 0.65, defaultDuration: 1.5, accent: "radial-gradient(circle,#FFFFFF,#334155)" },
-  { id: "light-leak", name: "Light Leak", category: "light", description: "Drifting amber leak", defaultIntensity: 0.6, defaultDuration: 4, accent: "linear-gradient(120deg,#1E1B4B,#F97316,#F43F5E)" },
-  { id: "vignette", name: "Vignette", category: "light", description: "Soft dark frame edge", defaultIntensity: 0.65, defaultDuration: 4, accent: "radial-gradient(circle,#475569,#020617)" },
-  { id: "shadow", name: "Deep Shadow", category: "light", description: "Moody lower vignette", defaultIntensity: 0.6, defaultDuration: 4, accent: "linear-gradient(180deg,#334155,#020617)" },
-  { id: "gaussian-blur", name: "Gaussian Blur", category: "blur", description: "Smooth optical blur", defaultIntensity: 0.45, defaultDuration: 3, accent: "linear-gradient(135deg,#1E293B,#60A5FA)" },
-  { id: "motion-blur", name: "Motion Blur", category: "blur", description: "Horizontal trail echo", defaultIntensity: 0.55, defaultDuration: 2, accent: "linear-gradient(90deg,#0F172A,#38BDF8,#0F172A)" },
-  { id: "shake", name: "Camera Shake", category: "motion", description: "Handheld impact jitter", defaultIntensity: 0.55, defaultDuration: 2, accent: "linear-gradient(135deg,#1E293B,#F59E0B)" },
-  { id: "pixelate", name: "Pixelate", category: "motion", description: "Mosaic block filter", defaultIntensity: 0.55, defaultDuration: 3, accent: "repeating-linear-gradient(90deg,#1E293B 0 6px,#38BDF8 6px 12px)" },
-  { id: "distortion", name: "Wave Warp", category: "motion", description: "Liquid horizontal ripple", defaultIntensity: 0.5, defaultDuration: 3, accent: "linear-gradient(135deg,#0C4A6E,#2DD4BF)" },
-  { id: "particles", name: "Floating Dust", category: "particles", description: "Ambient bokeh particles", defaultIntensity: 0.65, defaultDuration: 4, accent: "radial-gradient(circle at 20% 30%,#FDE68A 2px,transparent 3px),radial-gradient(circle at 75% 60%,#FFFFFF 2px,transparent 3px),#0F172A" },
-];
-
-export const EFFECT_PRESET_MAP = new Map(VIDEO_EFFECT_PRESETS.map((e) => [e.id, e]));
+export {
+  EFFECT_CATEGORIES,
+  VIDEO_EFFECT_PRESETS,
+  EFFECT_PRESET_MAP,
+  EFFECT_CATEGORY_COUNTS,
+  getEffectPreset,
+  resolveEffectBaseParams,
+  resolveEffectiveEffectParams,
+  type VideoEffectPreset,
+} from "./effectsLibrary";
 
 // ---------------------------------------------------------------------------
 // 4. ANIMATION LIBRARY (In / Out / Combo)
@@ -392,7 +278,7 @@ export function toggleFavoritePreset(kind: CreativeLibraryKind, id: string): Cre
 
 export function recordRecentPreset(kind: CreativeLibraryKind, id: string): CreativePrefs {
   const prefs = loadCreativePrefs();
-  const next = [id, ...prefs.recents[kind].filter((item) => item !== id)].slice(0, 10);
+  const next = [id, ...prefs.recents[kind].filter((item) => item !== id)].slice(0, 24);
   prefs.recents[kind] = next;
   try {
     localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
